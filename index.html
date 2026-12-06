@@ -652,7 +652,7 @@ document.addEventListener('input',function(e){var f=e.target.closest('[data-me]'
  if(v=='pcancel'){S.sub='persona';return render()}
  if(v=='psave'){['style','lang','emoji','trait'].forEach(function(k){S.pv[k]=(S.dr[k]||'').trim()});S.sub='persona';return render()}
  if(v=='pdone'){S.sub='pedit';return render()}
- if(v=='pay')return pay();if(v=='hop'){return act('hop')}if(v=='buy')return payPlan();if(v=='cancel-plan')return cancelPlan();
+ if(v=='pay')return pay();if(v=='hop'){return act('hop')}if(v=='buy')return payPlan();if(v=='choose-pro'||v=='choose-max'){if(S.pro&&S.planUntil>Date.now()){toast('У вас уже активна подписка.');return}S.tier=v=='choose-max'?1:0;S.sub='pro';return render()}if(v=='cancel-plan')return cancelPlan();
  if(v=='gphoto'){S.gmode='photo';S.gmodel=0;S.gar=0;S.gpick=null;S.sub='gen';return render()}
  if(v=='gvideo'){S.gmode='video';S.gmodel=0;S.gar=0;S.gdur=0;S.gpick=null;S.sub='gen';return render()}
  if(v=='gback'){S.sub=BK[S.sub]||'gen';return render()}
