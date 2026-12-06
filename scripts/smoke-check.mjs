@@ -93,8 +93,8 @@ try {
   assert.match(appHtml, /bunny-public-notice/);
   assert.match(appHtml, /bunny-notice-mark/);
   assert.match(appHtml, /ИНФОРМАЦИЯ О BUNNY/);
-  assert.match(appHtml, /backdrop-filter:blur\\(18px\\)/);
-  assert.match(appHtml, /font:700 13px\\/1\\.35 Onest/);
+  assert.match(appHtml, /backdrop-filter:blur\(18px\)/);
+  assert.match(appHtml, /font:700 13px\/1\.35 Onest/);
   assert.match(appHtml, /Показать сообщение полностью/);
   assert.match(appHtml, /MAINT\.noticeDismissed=MAINT\.notice/);
   console.log('Mini App inline JavaScript syntax + token/access regression checks + mirrored entry files: PASS');
