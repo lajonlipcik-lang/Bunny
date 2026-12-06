@@ -34,7 +34,7 @@ try {
   const appHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const publicHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.equal(publicHtml, appHtml, 'Root and public Mini App entry files must be identical');
-  const inlineScripts = [...appHtml.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)]
+  const inlineScripts = [...appHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
     .map((match) => match[1].trim()).filter(Boolean);
   assert.ok(inlineScripts.length, 'Mini App inline script must exist');
   inlineScripts.forEach((code, index) => new vm.Script(code, { filename: `mini-app-inline-${index + 1}.js` }));
