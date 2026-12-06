@@ -321,6 +321,7 @@ function credit(u, n, why, extra = {}) { u.tok += n; u.led.push({ t: Date.now(),
 const DAILY_FREE_TOKENS = 20;
 const TOKEN_WINDOW_MS = 24 * 3600e3;
 const MODEL_TOKEN_RATE = { 'Bunny Fast': 1, 'DeepSeek V4.1 Flash': 1, 'Qwen 3.7 Plus': 1.2, 'Bunny Pro': 1.5, 'Claude Sonnet 5.5': 2, 'GPT-5.6 Sol': 2, 'DeepSeek V4 Pro': 2, 'Claude Opus 5.5': 4, 'GPT-6 Astra': 4, 'Claude Fable 5.2': 4 };
+const estimatePromptTokens = (messages) => Math.ceil(JSON.stringify(messages).replace(/data:image\\/[^;]+;base64,[A-Za-z0-9+/=]+/g, '[image]').length / 4);
 function refreshFreeTokens(u) {
   const now = Date.now();
   if (!u.freeTokAt || now - u.freeTokAt >= TOKEN_WINDOW_MS) { u.freeTok = DAILY_FREE_TOKENS; u.freeTokAt = now; save(); }
@@ -646,7 +647,7 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     const messages = [{ role: 'system', content: sys }, ...past, { role: 'user', content }];
     if (!silent) {
       refreshFreeTokens(u);
-      const inputEstimate = Math.ceil(JSON.stringify(messages).length / 4);
+      const inputEstimate = estimatePromptTokens(messages);
       const reserve = Math.max(1, Math.ceil((inputEstimate + 4096) / 4000 * (MODEL_TOKEN_RATE[mname] || 1)));
       tokenHold = takeTokens(u, reserve);
     }
@@ -709,7 +710,7 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     }
     if (!acc) { if (signal?.aborted) throw Object.assign(new Error('aborted'), { status: 499 }); throw Object.assign(new Error('empty'), { status: 502 }); }
     if (tokenHold) {
-      const inputEstimate = Math.ceil(JSON.stringify(messages).length / 4), outputEstimate = Math.ceil(acc.length / 4);
+      const inputEstimate = estimatePromptTokens(messages), outputEstimate = Math.ceil(acc.length / 4);
       const actual = Math.max(1, Math.ceil((inputEstimate + outputEstimate) / 4000 * (MODEL_TOKEN_RATE[mname] || 1)));
       returnTokens(u, tokenHold, actual); tokenHold = null;
     }
@@ -1109,7 +1110,7 @@ bot.command('new', (c) => { const u = U(c.from.id); dropMedia(c.from.id, u.h); u
 bot.command('balance', (c) => {
   const u = U(c.from.id), l = level(u), use = usage(u);
   refreshFreeTokens(u);
-  return c.reply(`Тариф: ${planLine(u)}\nСообщений: ${use.n} из ${LIMITS[l]}${use.s ? ' · обновится ' + left(resetIn(u)) : ''}\nТокены: ${fmt(tokenBalance(u))} (бесплатно: ${fmt(u.freeTok)}, выдано/куплено: ${fmt(u.tok)})`, { reply_markup: webKb('Пополнить / Pro') });
+  return c.reply(`Тариф: ${planLine(u)}\nТокены: ${fmt(tokenBalance(u))} (бесплатно: ${fmt(u.freeTok)}, выдано/куплено: ${fmt(u.tok)})`, { reply_markup: webKb('Пополнить / Pro') });
 });
 bot.command('memory', (c) => {
   const u = U(c.from.id);
