@@ -156,22 +156,27 @@ if (!storedUsers.length && LEGACY_SOURCE) {
 const upsertUser = sql.prepare('INSERT INTO users (telegram_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(telegram_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at');
 const getStoredUser = sql.prepare('SELECT data FROM users WHERE telegram_id = ?');
 const persistAll = sql.transaction(() => {
-  const now = Date.now();
+  const now = Date.now(), changed = [];
   for (const [id, value] of Object.entries(db)) {
     const key = String(id), data = JSON.stringify(value);
-    if (getStoredUser.get(key)?.data !== data) upsertUser.run(key, data, now);
+    if (getStoredUser.get(key)?.data !== data) {
+      upsertUser.run(key, data, now);
+      changed.push(key);
+    }
   }
+  return changed;
 });
 let saveTimer;
 const flush = () => {
   try {
-    persistAll();
-    if (supaEnabled) void syncSupabase();
+    const changed = persistAll();
+    if (supaEnabled && (changed.length || !supaInitialSyncComplete)) void syncSupabase(changed);
   } catch (e) { console.error('SQLite save:', e.message); }
 };
 const SUPA_URL = String(SUPABASE_URL || '').replace(/\/$/, '');
 const SUPA_KEY = SUPABASE_SECRET_KEY || SUPABASE_SERVICE_ROLE_KEY || '';
 let supaSyncChain = Promise.resolve();
+let supaInitialSyncComplete = false;
 const supaEnabled = Boolean(SUPA_URL && SUPA_KEY);
 async function supaFetch(pathname, options = {}) {
   if (!supaEnabled) throw new Error('Supabase is not configured');
@@ -188,49 +193,63 @@ async function supaFetch(pathname, options = {}) {
   if (!response.ok) throw new Error('Supabase HTTP ' + response.status + ': ' + (await response.text()).slice(0, 300));
   return response;
 }
-async function syncSupabase() {
+async function syncSupabase(changedIds = []) {
   if (!supaEnabled) return;
   const run = async () => {
-    const remote = [];
-    for (let offset = 0; ; offset += 1000) {
-      const response = await supaFetch('bunny_user_state?select=telegram_id,payload,updated_at&order=telegram_id.asc', {
-        headers: { Range: offset + '-' + (offset + 999), 'Range-Unit': 'items' },
-      });
-      const page = await response.json();
-      remote.push(...page);
-      if (page.length < 1000) break;
-    }
-    const remoteById = new Map(remote.map((row) => [String(row.telegram_id), row]));
-    const localBeforeMerge = new Map(sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
-      .map((row) => [String(row.telegram_id), row]));
-    for (const row of remote) {
-      const id = String(row.telegram_id), localRow = localBeforeMerge.get(id);
-      const remoteAt = Date.parse(row.updated_at) || 0;
-      if (!localRow || remoteAt > localRow.updated_at) {
-        if (row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)) {
-          db[id] = row.payload;
-          upsertUser.run(id, JSON.stringify(row.payload), remoteAt || Date.now());
+    let rows;
+    if (!supaInitialSyncComplete) {
+      const remote = [];
+      for (let offset = 0; ; offset += 1000) {
+        const response = await supaFetch('bunny_user_state?select=telegram_id,payload,updated_at&order=telegram_id.asc', {
+          headers: { Range: offset + '-' + (offset + 999), 'Range-Unit': 'items' },
+        });
+        const page = await response.json();
+        remote.push(...page);
+        if (page.length < 1000) break;
+      }
+      const remoteById = new Map(remote.map((row) => [String(row.telegram_id), row]));
+      const localBeforeMerge = new Map(sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
+        .map((row) => [String(row.telegram_id), row]));
+      const locallyChanged = new Set(changedIds.map(String));
+      for (const row of remote) {
+        const id = String(row.telegram_id), localRow = localBeforeMerge.get(id);
+        const remoteAt = Date.parse(row.updated_at) || 0;
+        if (!locallyChanged.has(id) && (!localRow || remoteAt > localRow.updated_at)) {
+          if (row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)) {
+            db[id] = row.payload;
+            upsertUser.run(id, JSON.stringify(row.payload), remoteAt || Date.now());
+          }
         }
       }
+      rows = sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
+        .filter((row) => {
+          const remoteRow = remoteById.get(String(row.telegram_id));
+          return !remoteRow || row.updated_at > (Date.parse(remoteRow.updated_at) || 0);
+        })
+        .map((row) => ({
+          telegram_id: row.telegram_id,
+          payload: JSON.parse(row.data),
+          updated_at: new Date(row.updated_at).toISOString(),
+        }));
+    } else {
+      rows = [...new Set(changedIds.map(String))].map((id) => {
+        const row = sql.prepare('SELECT telegram_id, data, updated_at FROM users WHERE telegram_id = ?').get(id);
+        return row && {
+          telegram_id: row.telegram_id,
+          payload: JSON.parse(row.data),
+          updated_at: new Date(row.updated_at).toISOString(),
+        };
+      }).filter(Boolean);
     }
-    const rows = sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
-      .filter((row) => {
-        const remoteRow = remoteById.get(String(row.telegram_id));
-        return !remoteRow || row.updated_at > (Date.parse(remoteRow.updated_at) || 0);
-      })
-      .map((row) => ({
-        telegram_id: row.telegram_id,
-        payload: JSON.parse(row.data),
-        updated_at: new Date(row.updated_at).toISOString(),
-      }));
-    for (let i = 0; i < rows.length; i += 200) {
+    for (let i = 0; i < rows.length; i += 20) {
       await supaFetch('bunny_user_state?on_conflict=telegram_id', {
         method: 'POST',
         headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(rows.slice(i, i + 200)),
+        body: JSON.stringify(rows.slice(i, i + 20)),
       });
     }
-    console.log('Supabase sync: synchronized users:', rows.length);
+    supaInitialSyncComplete = true;
+    console.log('Supabase sync: synchronized changed users:', rows.length);
   };
   supaSyncChain = supaSyncChain.then(run).catch((e) => {
     console.error('Supabase sync:', e.message);
