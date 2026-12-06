@@ -321,12 +321,38 @@ function credit(u, n, why, extra = {}) { u.tok += n; u.led.push({ t: Date.now(),
 const DAILY_FREE_TOKENS = 20;
 const TOKEN_WINDOW_MS = 24 * 3600e3;
 const MODEL_TOKEN_RATE = { 'Bunny Fast': 1, 'DeepSeek V4.1 Flash': 1, 'Qwen 3.7 Plus': 1.2, 'Bunny Pro': 1.5, 'Claude Sonnet 5.5': 2, 'GPT-5.6 Sol': 2, 'DeepSeek V4 Pro': 2, 'Claude Opus 5.5': 4, 'GPT-6 Astra': 4, 'Claude Fable 5.2': 4 };
+const SUBSCRIPTION_WINDOW_MS = 5 * 3600e3;
+const SUBSCRIPTION_LIMITS = { 1: 100, 2: 500 }; // weighted Bunny usage units per rolling 5-hour window
 const estimatePromptTokens = (messages) => Math.ceil(JSON.stringify(messages).replace(/data:image\/[^;]+;base64,[A-Za-z0-9+/=]+/g, '[image]').length / 4);
 function refreshFreeTokens(u) {
   const now = Date.now();
   if (!u.freeTokAt || now - u.freeTokAt >= TOKEN_WINDOW_MS) { u.freeTok = DAILY_FREE_TOKENS; u.freeTokAt = now; save(); }
 }
 function tokenBalance(u) { refreshFreeTokens(u); return (Number(u.freeTok) || 0) + (Number(u.tok) || 0); }
+function subscriptionUsage(u) {
+  const now = Date.now(), version = Number(u.plan?.updatedAt) || 0;
+  if (!u.subUse || Number(u.subUse.planVersion) !== version) u.subUse = { started: 0, used: 0, planVersion: version };
+  if (u.subUse.started && now >= u.subUse.started + SUBSCRIPTION_WINDOW_MS) u.subUse = { started: 0, used: 0, planVersion: version };
+  return u.subUse;
+}
+function subscriptionQuota(u) {
+  const lvl = level(u), use = subscriptionUsage(u), limit = SUBSCRIPTION_LIMITS[lvl] || 0;
+  return { limit, used: Math.min(limit, Math.max(0, Number(use.used) || 0)), reset: use.started ? Math.max(0, use.started + SUBSCRIPTION_WINDOW_MS - Date.now()) : 0 };
+}
+function holdSubscriptionUsage(u, amount) {
+  const q = subscriptionQuota(u), reserve = Math.min(Math.max(1, amount), q.limit - q.used);
+  if (!q.limit || reserve <= 0) throw Object.assign(new Error('subscription_limit'), { status: 402, code: 'subscription_limit' });
+  if (!u.subUse.started) u.subUse.started = Date.now();
+  u.subUse.used = q.used + reserve; save();
+  return { amount: reserve, started: u.subUse.started };
+}
+function settleSubscriptionUsage(u, hold, amount = 0) {
+  if (!hold) return;
+  const q = subscriptionQuota(u);
+  if (u.subUse.started !== hold.started) return;
+  u.subUse.used = Math.min(q.limit, Math.max(0, q.used - hold.amount + Math.max(0, amount)));
+  save();
+}
 function takeTokens(u, amount) {
   refreshFreeTokens(u);
   if (tokenBalance(u) < amount) throw Object.assign(new Error('tokens'), { status: 402, code: 'tokens' });
@@ -578,7 +604,7 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
   uid = String(uid);
   if (busy.has(uid)) throw Object.assign(new Error('busy'), { status: 429 });
   busy.add(uid);
-  let tokenHold = null, tokenUser = null;
+  let tokenHold = null, subHold = null, tokenUser = null;
   try {
     const u = U(uid);
     tokenUser = u;
@@ -626,7 +652,13 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
       pv.lang && `Язык ответов, выбранный пользователем: ${pv.lang}.`,
       pv.emoji && `Любимый эмодзи пользователя: ${pv.emoji}. Используй уместно.`,
       'Если приложены фото или кадры из видео — опиши и разбери то, что видно. Кадры видео идут по порядку.',
-      'Пиши простым текстом без Markdown-заголовков; для списков используй «—».',
+      'Качество ответа важнее объёма: сразу отвечай на вопрос или выполняй просьбу, не пересказывай запрос и не добавляй пустых вступлений.',
+      'Пиши естественно, грамотно и конкретно. Простые вопросы — коротко; сложные задачи — полно, по шагам и с понятной структурой.',
+      'Используй Markdown только когда он реально помогает: короткие заголовки для больших ответов, списки для шагов, таблицы для сравнений, кодовые блоки для кода. Не превращай каждый ответ в набор пунктов.',
+      'Если пользователь просит внести изменения, выполнить действие или исправить проект — работай с доступными инструментами и проверяй результат. Не подменяй выполнение длинной инструкцией.',
+      'Не выдумывай проверку, факты, числа, функции, ссылки или результат работы. Если не хватает одного критически важного условия — задай один конкретный вопрос; в остальных случаях сделай разумное допущение и обозначь его.',
+      'Поиск используй внутри ответа, но не показывай список источников, URL, номера ссылок или служебные метки. Излагай результат своими словами; ссылки добавляй только по прямой просьбе пользователя.',
+      'Не повторяй одну мысль разными словами, не злоупотребляй эмодзи, не заканчивай шаблонными фразами вроде «если будут вопросы». Завершай ответ, когда задача решена.',
       canSearch && 'У тебя есть настоящий инструмент web_search для поиска в интернете. ОБЯЗАТЕЛЬНО вызывай его, если пользователь прямо просит найти/проверить информацию в интернете, а также для текущих и меняющихся сведений: новости, события, погода, курсы валют, цены, расписания, версии ПО, действующие правила, характеристики и сравнения актуальных продуктов/сервисов. Не выдавай ответ из памяти за результат поиска. Формулируй конкретные поисковые запросы; если вопрос состоит из нескольких частей, можешь выполнить несколько поисков. После поиска внимательно сопоставь найденные материалы и отделяй подтверждённые факты от предположений. Не показывай пользователю список источников, URL, номера источников, метки вида [1] или служебные обозначения; изложи проверенный результат естественно. Если поиск не удался или источников нет — честно сообщи об этом. Не используй поиск для обычной беседы и стабильных общеизвестных фактов.',
       pv.style && `Выбранный пользователем стиль общения: ${pv.style}. Следуй ему последовательно.`,
       pv.lang && `Выбранный пользователем язык ответов: ${pv.lang}.`,
@@ -646,10 +678,10 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     }));
     const messages = [{ role: 'system', content: sys }, ...past, { role: 'user', content }];
     if (!silent) {
-      refreshFreeTokens(u);
       const inputEstimate = estimatePromptTokens(messages);
       const reserve = Math.max(1, Math.ceil((inputEstimate + 4096) / 4000 * (MODEL_TOKEN_RATE[mname] || 1)));
-      tokenHold = takeTokens(u, reserve);
+      if (lvl) subHold = holdSubscriptionUsage(u, reserve);
+      else { refreshFreeTokens(u); tokenHold = takeTokens(u, reserve); }
     }
 
     let acc = '', sources = [];
@@ -709,10 +741,11 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
       put(res.text);
     }
     if (!acc) { if (signal?.aborted) throw Object.assign(new Error('aborted'), { status: 499 }); throw Object.assign(new Error('empty'), { status: 502 }); }
-    if (tokenHold) {
+    if (tokenHold || subHold) {
       const inputEstimate = estimatePromptTokens(messages), outputEstimate = Math.ceil(acc.length / 4);
       const actual = Math.max(1, Math.ceil((inputEstimate + outputEstimate) / 4000 * (MODEL_TOKEN_RATE[mname] || 1)));
-      returnTokens(u, tokenHold, actual); tokenHold = null;
+      if (subHold) { settleSubscriptionUsage(u, subHold, actual); subHold = null; }
+      else { returnTokens(u, tokenHold, actual); tokenHold = null; }
     }
 
     // В историю пишем только после успеха — без «висящих» сообщений
@@ -730,6 +763,7 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     return acc;
   } catch (e) {
     if (tokenHold && tokenUser) { returnTokens(tokenUser, tokenHold, 0); tokenHold = null; }
+    if (subHold && tokenUser) { settleSubscriptionUsage(tokenUser, subHold, 0); subHold = null; }
     throw e;
   } finally { busy.delete(uid); }
 }
@@ -936,6 +970,7 @@ app.get('/api/me', auth, (q, r) => {
   const lvl = level(u), use = usage(u);
   r.json({
     tokenNotices: u.tokenNotices || [], planNotices: u.planNotices || [], name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub), cancelPending: Boolean(u.plan.pendingCancelCharge), planUpdatedAt: Number(u.plan.updatedAt) || 0,
+    subLimit: lvl ? subscriptionQuota(u).limit : 0, subUsed: lvl ? subscriptionQuota(u).used : 0, subReset: lvl ? subscriptionQuota(u).reset : 0,
     used: use.n, lim: LIMITS[lvl], reset: resetIn(u), win: WINDOW_H[lvl], mem: u.mem.length, search: SEARCH_ON,
     ref: { link: BOT_USER ? `https://t.me/${BOT_USER}?start=ref_${q.uid}` : '', n: u.refs || 0, earned: u.refEarned || 0, bonus: REF_BONUS },
   });
@@ -1006,19 +1041,26 @@ app.post('/api/chat', auth, makeRateLimiter({ windowMs: 60000, max: 10, key: (re
 
 // Оплата: только Telegram Stars (XTR). Цены берутся с сервера, клиенту не доверяем.
 app.post('/api/pay/invoice', auth, async (q, r) => {
-  const b = q.body || {}; let title, description, stars, payload, sub = false;
+  const b = q.body || {}; let title, description, stars, payload, sub = false, planUser = null;
   if (b.kind === 'pack') {
     const p = PACKS[Number(b.i)]; if (!p) return r.sendStatus(400);
     title = `${fmt(p.tok)} токенов Bunny`; description = 'Токены для создания фото и видео в Bunny'; stars = p.stars; payload = `pk:${Number(b.i)}:${q.uid}`;
   } else if (b.kind === 'plan') {
+    planUser = U(q.uid);
+    if (level(planUser)) return r.status(409).json({ error: 'subscription_active', until: planUser.plan.until });
+    if (planUser.planInvoiceAt && Date.now() - planUser.planInvoiceAt < 30000) return r.status(409).json({ error: 'invoice_pending' });
     const pl = PLANS[Number(b.tier)], o = pl?.opts[Number(b.pl)]; if (!o) return r.sendStatus(400);
+    planUser.planInvoiceAt = Date.now(); save();
     title = `${pl.name} · ${PERIOD[o.m]}`; stars = o.stars; payload = `pl:${Number(b.tier)}:${Number(b.pl)}:${q.uid}`; sub = o.m === 1;
     description = `${pl.name}: повышенные лимиты, все модели уровня и ${fmt(pl.monthlyTok * o.m)} токенов${sub ? '. Продлевается каждый месяц, отмена в любой момент' : ''}`;
   } else return r.sendStatus(400);
   try {
     const link = await tg('createInvoiceLink', { title, description, payload, currency: 'XTR', prices: [{ label: title, amount: stars }], ...(sub && { subscription_period: 2592000 }) });
     r.json({ link });
-  } catch (e) { console.error('invoice:', e.message); r.sendStatus(502); }
+  } catch (e) {
+    if (planUser) { planUser.planInvoiceAt = 0; save(); }
+    console.error('invoice:', e.message); r.sendStatus(502);
+  }
 });
 
 // Прокси CoinGecko для вкладки «Рынок» (кэш + устаревшие данные при сбое)
@@ -1056,6 +1098,7 @@ const chunks = (t, n = 4000) => {
 const planLine = (u) => { const l = level(u); return l ? `${PLANS[l - 1].name} до ${dateRu(u.plan.until)}` : 'Бесплатный тариф'; };
 const LIMIT_TEXT = (u) => {
   const l = level(u);
+  if (l) { const q = subscriptionQuota(u); return `Лимит подписки на 5 часов исчерпан (${q.used}/${q.limit}). Обновится ${left(q.reset)}. Токены кошелька не списаны.`; }
   refreshFreeTokens(u);
   return `Токены закончились. Бесплатные ${DAILY_FREE_TOKENS} токенов обновятся через ${left(Math.max(0, u.freeTokAt + TOKEN_WINDOW_MS - Date.now()))}. Пополните баланс или получите токены у администратора.`;
 };
@@ -1090,7 +1133,8 @@ const priceOf = (payload, uid) => {
 };
 bot.on('pre_checkout_query', (c) => {
   const q = c.preCheckoutQuery, x = priceOf(q.invoice_payload, q.from.id);
-  const ok = Boolean(x) && q.currency === 'XTR' && q.total_amount === x.stars;
+  const activePlan = x?.kind === 'pl' && level(U(q.from.id)) > 0;
+  const ok = Boolean(x) && !activePlan && q.currency === 'XTR' && q.total_amount === x.stars;
   return tg('answerPreCheckoutQuery', { pre_checkout_query_id: q.id, ok, ...(!ok && { error_message: 'Счёт недействителен, откройте оплату заново' }) });
 });
 bot.on('message:successful_payment', async (c) => {
@@ -1098,6 +1142,7 @@ bot.on('message:successful_payment', async (c) => {
   if (!x || sp.currency !== 'XTR' || sp.total_amount !== x.stars) return console.error('payment mismatch', sp.invoice_payload);
   const u = U(c.from.id), ch = sp.telegram_payment_charge_id;
   if (!ch || u.pay.includes(ch)) return;
+  u.planInvoiceAt = 0;
   u.pay.push(ch); if (u.pay.length > 300) u.pay.shift();
   let msg;
   if (x.kind === 'pk') {
@@ -1183,6 +1228,7 @@ bot.command('new', (c) => { const u = U(c.from.id); dropMedia(c.from.id, u.h); u
 bot.command('balance', (c) => {
   const u = U(c.from.id), l = level(u), use = usage(u);
   refreshFreeTokens(u);
+  if (l) { const q = subscriptionQuota(u); return c.reply(`Тариф: ${planLine(u)}\nТокены: ∞\nЛимит на 5 часов: ${q.used}/${q.limit}\nСброс: ${q.reset ? left(q.reset) : 'после первого запроса'}`, { reply_markup: webKb('Открыть Bunny') }); }
   return c.reply(`Тариф: ${planLine(u)}\nТокены: ${fmt(tokenBalance(u))} (бесплатно: ${fmt(u.freeTok)}, выдано/куплено: ${fmt(u.tok)})`, { reply_markup: webKb('Пополнить / Pro') });
 });
 bot.command('memory', (c) => {
