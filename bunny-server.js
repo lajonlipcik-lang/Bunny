@@ -541,9 +541,11 @@ function makeRateLimiter({ windowMs, max, key }) {
 }
 app.use('/api', makeRateLimiter({ windowMs: 60000, max: 180, key: (req) => req.ip || req.socket.remoteAddress }));
 app.use(express.json({ limit: '36mb' }));
-// Поддерживаем обе структуры: public/ (рекомендованная) и текущую корневую раскладку GitHub.
-const PUB = fs.existsSync(path.join(__dir, 'public', 'index.html')) ? path.join(__dir, 'public') : __dir;
-app.use(express.static(PUB, { index: false, maxAge: '1h' }));
+// Поддерживаем обе структуры, но при корневой раскладке НЕ публикуем исходники сервера и конфиги.
+const HAS_PUBLIC = fs.existsSync(path.join(__dir, 'public', 'index.html'));
+const PUB = HAS_PUBLIC ? path.join(__dir, 'public') : __dir;
+if (HAS_PUBLIC) app.use(express.static(PUB, { index: false, maxAge: '1h' }));
+else app.get('/bunny.svg', (q, r) => r.sendFile(path.join(__dir, 'bunny.svg')));
 app.get('/health', (q, r) => r.send('ok'));
 app.get('/', (q, r) => {
   let html;
