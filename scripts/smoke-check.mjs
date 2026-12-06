@@ -81,6 +81,8 @@ try {
   assert.match(appHtml, /if\(S\.err=='blocked'\)\{checkAccess\(true\);return\}/, 'Blocked access must be revalidated against the server');
   assert.doesNotMatch(appHtml, /closest\('\[data-er="recheck"\]'\)[\s\S]{0,180}errClear\(\)/, 'Recheck must not clear a blocked screen without server confirmation');
 
+  assert.ok(appHtml.includes("402:'Недостаточно токенов 🐰 Пополните баланс или дождитесь ежедневного начисления. Запрос не отправлен ИИ.'"), 'Mini App must explain that insufficient wallet balance blocks provider requests');
+
   const giftedLog = serverSource.indexOf("adminLog('plan_gifted'");
   const giftedSync = serverSource.lastIndexOf('await supaSyncChain', giftedLog);
   const giftedFlush = serverSource.lastIndexOf('flush();', giftedLog);
