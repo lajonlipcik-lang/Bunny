@@ -4,24 +4,27 @@
 
 ## Файлы
 - `bunny-server.js` — весь сервер (бот на grammy + API на express).
-- `public/index.html` — мини-апп. `public/bunny.svg` — логотип.
-- `package.json` (express 4, grammy, mammoth, pdf-parse 1.1.1 — версии закреплены намеренно), `railway.json`, `nixpacks.toml` (ставит ffmpeg), `.env.example`, `.gitignore`.
+- `index.html` — мини-апп в текущей корневой структуре (также поддерживается `public/index.html`). `bunny.svg` — логотип.
+- `package.json` (express 4, grammy, mammoth, pdf-parse 1.1.1 и better-sqlite3), `railway.json`, `nixpacks.toml` (ставит ffmpeg и инструменты сборки SQLite), `env.example.txt`, `.gitignore`.
+- Данные пользователей хранятся в SQLite (`/data/bunny.sqlite`); старый `data.json` и связанные медиа автоматически переносятся в SQLite/новую папку media; JSON сохраняется как `data.json.migrated*.bak`.
 
 ## Деплой на Railway (по шагам)
 1. Залей папку в GitHub-репозиторий → Railway → **New Project → Deploy from GitHub repo**.
-2. **Variables**: `BOT_TOKEN` (от @BotFather) и `OPENROUTER_KEY` (openrouter.ai/keys, пополнить баланс). Остальное см. `.env.example`.
+2. **Variables**: `BOT_TOKEN` (от @BotFather) и `OPENROUTER_KEY` (openrouter.ai/keys, пополнить баланс). Остальное см. `env.example.txt`.
 3. **Settings → Networking → Generate Domain** (https-домен). `WEBAPP_URL` задавать не нужно — берётся из `RAILWAY_PUBLIC_DOMAIN`. После появления домена сделай Redeploy.
-4. **Volume**: добавь Volume, mount path `/data`. Без него история, баланс и подписки сотрутся при каждом деплое. `DATA_DIR` берётся из `RAILWAY_VOLUME_MOUNT_PATH` сам.
-5. Реплика одна (бот работает через long polling, две реплики дадут ошибку 409).
-6. BotFather: `/setdomain` → домен; для режима `@бот` в любом чате: `/setinline` и `/setinlinefeedback` → Enabled.
-7. Свой Telegram id в `ADMIN_ID` — тогда работают `/stats` и алерты «все модели упали».
+4. **Volume**: добавь Volume, mount path `/data`. Без него SQLite, история, баланс и подписки сотрутся при каждом деплое. `DATA_DIR` берётся из `RAILWAY_VOLUME_MOUNT_PATH` сам.
+5. **Backups**: в настройках подключённого Volume открой вкладку Backups и включи Daily (хранение 6 дней) или Weekly (27 дней); перед крупными изменениями можно сделать Manual backup. Проверь, что последняя резервная копия появилась.
+6. Реплика одна (бот работает через long polling; Railway Volumes также не поддерживают несколько реплик одного сервиса).
+7. В Variables добавь `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`, чтобы при деплое сервер получил время завершить запросы и закрыть SQLite корректно.
+8. BotFather: `/setdomain` → домен; для режима `@бот` в любом чате: `/setinline` и `/setinlinefeedback` → Enabled.
+9. Свой Telegram id в `ADMIN_ID` — тогда работают `/stats` и алерты «все модели упали».
 
 ## Автопереключение моделей (`callLLM`, `llmStream`)
 - У каждой модели из приложения своя **цепочка** `провайдер:модель`: сначала её собственная, затем запасные того же уровня, затем более простых уровней, затем аварийный список. Провайдеры: openrouter, openai, deepseek, groq, gemini (нужен ключ хотя бы одного; чем больше ключей, тем надёжнее).
 - Ошибка (4xx/5xx), нет первого байта за `FIRST_BYTE_MS` (30 с), «молчание» дольше `IDLE_MS` (45 с) или пустой ответ → мгновенно следующая модель. Пользователь не замечает, пока текст ещё не пошёл. Оборвалось посреди ответа — отдаётся то, что успело прийти.
 - Упавшая модель «остывает»: 404 — 10 мин, 429 и серия сбоев — 45–60 с, ключ/баланс (401/402/403) — выключает провайдера на 5 мин. Если все остыли, пробуются всё равно.
 - Запросы с картинками идут только на модели, которые их читают (DeepSeek и Groq пропускаются).
-- Свой порядок: `CHAIN_FREE`, `CHAIN_PRO`, `CHAIN_MAX` или `MODEL_MAP` (JSON, см. `.env.example`). **Проверь id моделей по каталогу провайдера**: часть id в коде — предположения (особенно `claude-fable-5.2`, `gpt-6-sol`, `gpt-6-astra`, `qwen3.6-plus`). Неверный id не ломает бота: получит 404 и уйдёт в запасную модель, но «своя» модель отвечать не будет.
+- Свой порядок: `CHAIN_FREE`, `CHAIN_PRO`, `CHAIN_MAX` или `MODEL_MAP` (JSON, см. `env.example.txt`). **Проверь id моделей по каталогу провайдера**: часть id в коде — предположения (особенно `claude-fable-5.2`, `gpt-6-sol`, `gpt-6-astra`, `qwen3.6-plus`). Неверный id не ломает бота: получит 404 и уйдёт в запасную модель, но «своя» модель отвечать не будет.
 
 ## Лимиты
 - **Free**: `FREE_LIMIT` = 100 сообщений за окно `FREE_RESET_HOURS` = 48 ч (только модели уровня Free). Окно стартует с первого сообщения и **само обнуляется через 48 ч**. Исчерпал — бот пишет, через сколько обновится.
@@ -38,18 +41,23 @@
 ## API (заголовок `X-Init-Data`)
 `GET/PUT /api/settings`, `GET /api/history`, `POST /api/history/clear`, `POST /api/chat` (стрим text/plain; 402 — лимит, 429 — уже идёт ответ, 413 — большой файл, 502 — все модели не ответили), `GET /api/me`, `/api/memory`, `/api/pay/invoice`, `GET /api/cg/*` (прокси CoinGecko), `GET /api/media/:id`, `GET /health`.
 
+## Автоматическая проверка
+- GitHub Actions (`.github/workflows/ci.yml`) устанавливает Node.js 20, FFmpeg и npm-зависимости.
+- `npm run check` проверяет синтаксис сервера, JSON-конфигурацию, SQLite WAL/транзакцию и сохранность записи после закрытия и повторного открытия БД.
+- Это CI-smoke-test, а не замена боевому тесту Telegram/OpenRouter/Railway.
+
 ## Чек-лист
 1. `/start` → кнопка «Открыть Bunny», имя не спрашивает.
 2. Текст в боте → «Думаю» → ответ. Тот же диалог виден в мини-аппе.
 3. Временно поставь заведомо неверный id первой модели в `CHAIN_FREE` → бот всё равно отвечает (в логах `LLM ✗`).
 4. `FREE_LIMIT=3` → 4-е сообщение получает текст про лимит с временем сброса.
 5. `/model` → смена модели, в мини-аппе тоже поменялась.
-6. Фото, PDF, короткое видео в боте.
+6. Фото, PDF, короткое видео в боте; в логах при запуске должна быть строка `FFmpeg ready`.
 7. Перезапусти деплой → история и баланс на месте (Volume подключён).
 8. Нигде нет «[object Object]».
 
 ## Ограничения (сообщи владельцу)
 - Платежи Stars и генерация фото/видео: оплата работает, **самой генерации нет**.
-- JSON-файл вместо БД — для старта; при росте нужен Postgres/SQLite.
+- SQLite — основное хранилище; на Railway обязателен Volume `/data`. Для нескольких реплик/высокой нагрузки потребуется внешняя PostgreSQL. Встроенное ограничение на одну реплику важно из-за Long Polling.
 - Видео анализируется по 4 кадрам, без звука. Альбомы фото в боте — отдельными сообщениями.
 - Серверную часть я проверял на заглушках (цепочка фолбэков, лимиты, сброс окна). С настоящими Telegram, OpenRouter и Railway не запускал.

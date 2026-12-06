@@ -1,4 +1,4 @@
-// Bunny 🐰 — Telegram-бот + API мини-аппа. Node 18+.
+// Bunny 🐰 — Telegram-бот + API мини-аппа. Node 20+.
 // Один «мозг» на бота и мини-апп: общая история, настройки, память, баланс и подписка.
 // Запуск: npm i && node --env-file=.env bunny-server.js   (см. HANDOFF.md)
 import { Bot, InlineKeyboard } from 'grammy';
@@ -9,6 +9,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { execFile } from 'child_process';
+import Database from 'better-sqlite3';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const {
@@ -18,7 +19,7 @@ const {
   MODEL_MAP, CHAIN_FREE, CHAIN_PRO, CHAIN_MAX,
   FREE_LIMIT = '100', FREE_RESET_HOURS = '48', PRO_LIMIT = '600', MAX_LIMIT = '3000',
   FIRST_BYTE_MS = '30000', IDLE_MS = '45000',
-  RAILWAY_PUBLIC_DOMAIN, RAILWAY_VOLUME_MOUNT_PATH,
+  RAILWAY_PUBLIC_DOMAIN, RAILWAY_VOLUME_MOUNT_PATH, FFMPEG_PATH = 'ffmpeg',
   PORT = 3000, DATA_DIR = RAILWAY_VOLUME_MOUNT_PATH || path.join(__dir, 'data'),
 } = process.env;
 const WEBAPP = WEBAPP_URL || (RAILWAY_PUBLIC_DOMAIN ? 'https://' + RAILWAY_PUBLIC_DOMAIN : '');
@@ -104,19 +105,87 @@ async function tg(method, body) { // прямой вызов Bot API: новые
   return j.result;
 }
 
-// ======================= ХРАНИЛИЩЕ (JSON-файл; для роста — БД) =======================
-const DB_FILE = path.join(DATA_DIR, 'data.json');
+// ======================= ХРАНИЛИЩЕ (SQLite + миграция старого data.json) =======================
+fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(DATA_DIR, 0o700); } catch {}
+const DB_FILE = path.join(DATA_DIR, 'bunny.sqlite');
+const LEGACY_DB_FILE = path.join(DATA_DIR, 'data.json');
+const LEGACY_PROJECT_DATA_DIR = path.join(__dir, 'data');
+const LEGACY_PROJECT_DB_FILE = path.join(LEGACY_PROJECT_DATA_DIR, 'data.json');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
-fs.mkdirSync(MEDIA_DIR, { recursive: true });
-let db = {};
-try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { /* первый запуск */ }
+const LEGACY_PROJECT_MEDIA_DIR = path.join(LEGACY_PROJECT_DATA_DIR, 'media');
+fs.mkdirSync(MEDIA_DIR, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(MEDIA_DIR, 0o700); } catch {}
+// Если Volume /data подключили после первого запуска, ищем старые данные и в прежней папке проекта.
+const LEGACY_SOURCE = fs.existsSync(LEGACY_DB_FILE) ? LEGACY_DB_FILE
+  : path.resolve(LEGACY_PROJECT_DB_FILE) !== path.resolve(LEGACY_DB_FILE) && fs.existsSync(LEGACY_PROJECT_DB_FILE) ? LEGACY_PROJECT_DB_FILE : null;
+if (LEGACY_SOURCE && path.resolve(LEGACY_PROJECT_MEDIA_DIR) !== path.resolve(MEDIA_DIR) &&
+    fs.existsSync(LEGACY_PROJECT_MEDIA_DIR) && fs.readdirSync(MEDIA_DIR).length === 0) {
+  fs.cpSync(LEGACY_PROJECT_MEDIA_DIR, MEDIA_DIR, { recursive: true, force: false, errorOnExist: false });
+}
+const sql = new Database(DB_FILE);
+sql.pragma('journal_mode = WAL');
+sql.pragma('synchronous = FULL');
+sql.pragma('busy_timeout = 5000');
+sql.exec('CREATE TABLE IF NOT EXISTS users (telegram_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)');
+try { fs.chmodSync(DB_FILE, 0o600); } catch {}
+let db = Object.create(null);
+const storedUsers = sql.prepare('SELECT telegram_id, data FROM users').all();
+for (const row of storedUsers) {
+  const value = JSON.parse(row.data);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('SQLite: некорректная запись пользователя ' + row.telegram_id);
+  db[String(row.telegram_id)] = value;
+}
+if (!storedUsers.length && LEGACY_SOURCE) {
+  const legacy = JSON.parse(fs.readFileSync(LEGACY_SOURCE, 'utf8'));
+  if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy)) throw new Error('Старый data.json повреждён или имеет неверный формат; запуск остановлен во избежание потери данных.');
+  const putUser = sql.prepare('INSERT INTO users (telegram_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(telegram_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at');
+  const migrate = sql.transaction((entries) => {
+    const now = Date.now();
+    for (const [id, value] of entries) putUser.run(String(id), JSON.stringify(value), now);
+  });
+  migrate(Object.entries(legacy));
+  let backup = LEGACY_SOURCE + '.migrated.bak';
+  if (fs.existsSync(backup)) backup = LEGACY_SOURCE + '.migrated.' + Date.now() + '.bak';
+  fs.renameSync(LEGACY_SOURCE, backup);
+  try { fs.chmodSync(backup, 0o600); } catch {}
+  db = Object.assign(Object.create(null), legacy);
+  console.log('SQLite: перенесено пользователей из data.json:', Object.keys(db).length);
+}
+const upsertUser = sql.prepare('INSERT INTO users (telegram_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(telegram_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at');
+const persistAll = sql.transaction(() => {
+  const now = Date.now();
+  for (const [id, value] of Object.entries(db)) upsertUser.run(String(id), JSON.stringify(value), now);
+});
 let saveTimer;
 const flush = () => {
-  try { fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db)); fs.renameSync(DB_FILE + '.tmp', DB_FILE); }
-  catch (e) { console.error('save:', e.message); }
+  try { persistAll(); }
+  catch (e) { console.error('SQLite save:', e.message); }
 };
 const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 400); };
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flush(); process.exit(0); });
+let shuttingDown = false;
+let httpServer;
+let dailyTimer;
+async function shutdown(sig) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log('Graceful shutdown:', sig);
+  clearTimeout(saveTimer);
+  if (dailyTimer) clearInterval(dailyTimer);
+  try { await bot.stop(); } catch (e) { console.error('Bot stop:', e.message); }
+  await new Promise((resolve) => {
+    if (!httpServer?.listening) return resolve();
+    const forceClose = setTimeout(() => httpServer?.closeAllConnections?.(), 10000);
+    forceClose.unref?.();
+    httpServer.close(() => { clearTimeout(forceClose); resolve(); });
+    httpServer.closeIdleConnections?.();
+  });
+  flush();
+  try { sql.pragma('wal_checkpoint(TRUNCATE)'); sql.close(); }
+  catch (e) { console.error('SQLite close:', e.message); }
+  process.exit(0);
+}
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { void shutdown(sig); });
 
 const U = (id) => {
   const u = (db[String(id)] ??= { c: Date.now(), t: 0, s: { model: 'Bunny Fast', tg: {}, pv: {}, me: {}, sk: {} }, h: [] });
@@ -188,13 +257,13 @@ function parseMedia(list) { // media:[{kind:'image',data}, {kind:'video',frames:
   }
   return out;
 }
-const userDir = (uid) => { const d = path.join(MEDIA_DIR, String(uid).replace(/\D/g, '')); fs.mkdirSync(d, { recursive: true }); return d; };
+const userDir = (uid) => { const d = path.join(MEDIA_DIR, String(uid).replace(/\D/g, '')); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); try { fs.chmodSync(d, 0o700); } catch {} return d; };
 function storeImage(uid, { buf, mime }) {
   const id = crypto.randomBytes(12).toString('hex') + '.' + mime.split('/')[1];
-  fs.writeFileSync(path.join(userDir(uid), id), buf);
+  fs.writeFileSync(path.join(userDir(uid), id), buf, { mode: 0o600, flag: 'wx' });
   return id;
 }
-const dropMedia = (uid, entries) => { for (const e of entries) for (const m of e.m || []) if (m.id) fs.rm(path.join(userDir(uid), m.id), () => {}); };
+const dropMedia = (uid, entries) => { for (const e of entries) for (const m of e.m || []) if (/^[a-f0-9]{24}\.(jpeg|png|webp)$/.test(m.id || '')) fs.rm(path.join(userDir(uid), m.id), () => {}); };
 
 const DOC_EXT = /^(pdf|docx|txt|md|csv|json|xml|html?|log|ya?ml)$/;
 async function docText(buf, name = '', mime = '') { // PDF, DOCX и текстовые файлы -> текст
@@ -458,10 +527,12 @@ function auth(req, res, next) {
     const check = [...p.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n');
     const key = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
     const calc = crypto.createHmac('sha256', key).update(check).digest('hex');
-    const ok = hash.length === calc.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(calc));
-    if (!ok || Date.now() / 1000 - Number(p.get('auth_date')) > 86400) throw 0;
-    const user = JSON.parse(p.get('user'));
-    req.uid = user.id; req.tgName = user.first_name;
+    const hashOk = /^[a-f0-9]{64}$/i.test(hash) && crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(calc, 'hex'));
+    const authDate = Number(p.get('auth_date')), now = Math.floor(Date.now() / 1000);
+    if (!hashOk || !Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 60 || now - authDate > 86400) throw 0;
+    const user = JSON.parse(p.get('user') || 'null');
+    if (!user || !Number.isSafeInteger(Number(user.id)) || Number(user.id) <= 0) throw 0;
+    req.uid = String(user.id); req.tgName = user.first_name;
     next();
   } catch { res.sendStatus(401); }
 }
@@ -470,9 +541,37 @@ function auth(req, res, next) {
 let BOT_USER = BOT_USERNAME || '';
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '30mb' }));
-const PUB = path.join(__dir, 'public');
-app.use(express.static(PUB, { index: false, maxAge: '1h' }));
+app.disable('x-powered-by');
+// Безопасные HTTP-заголовки. X-Frame-Options намеренно не задаём: Mini App открывается внутри Telegram.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  if (req.secure || req.get('x-forwarded-proto') === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
+function makeRateLimiter({ windowMs, max, key }) {
+  const buckets = new Map();
+  return (req, res, next) => {
+    const id = String(key(req) || 'unknown'), now = Date.now();
+    let b = buckets.get(id);
+    if (!b || now - b.start >= windowMs) { b = { start: now, count: 0 }; buckets.set(id, b); }
+    if (b.count >= max) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((windowMs - (now - b.start)) / 1000))));
+      return res.status(429).json({ error: 'rate_limit', message: 'Слишком много запросов. Попробуйте немного позже.' });
+    }
+    b.count++;
+    if (buckets.size > 20000) for (const [k, v] of buckets) if (now - v.start >= windowMs) buckets.delete(k);
+    next();
+  };
+}
+app.use('/api', makeRateLimiter({ windowMs: 60000, max: 180, key: (req) => req.ip || req.socket.remoteAddress }));
+app.use(express.json({ limit: '36mb' }));
+// Поддерживаем обе структуры, но при корневой раскладке НЕ публикуем исходники сервера и конфиги.
+const HAS_PUBLIC = fs.existsSync(path.join(__dir, 'public', 'index.html'));
+const PUB = HAS_PUBLIC ? path.join(__dir, 'public') : __dir;
+if (HAS_PUBLIC) app.use(express.static(PUB, { index: false, maxAge: '1h' }));
+else app.get('/bunny.svg', (q, r) => r.sendFile(path.join(__dir, 'bunny.svg')));
 app.get('/health', (q, r) => r.send('ok'));
 app.get('/', (q, r) => {
   let html;
@@ -511,7 +610,7 @@ app.delete('/api/memory', auth, (q, r) => { U(q.uid).mem = []; save(); r.sendSta
 app.delete('/api/memory/:id', auth, (q, r) => { const u = U(q.uid); u.mem = u.mem.filter((m) => m.id !== q.params.id); save(); r.sendStatus(204); });
 
 // Чат: text, media (фото/кадры видео), docs (PDF/DOCX/текст в base64)
-app.post('/api/chat', auth, async (q, r) => {
+app.post('/api/chat', auth, makeRateLimiter({ windowMs: 60000, max: 10, key: (req) => req.uid }), async (q, r) => {
   const text = str(q.body?.text, 8000), media = parseMedia(q.body?.media), docs = await parseDocs(q.body?.docs);
   if (!text && !media.length && !docs.length) return r.sendStatus(400);
   const ac = new AbortController();
@@ -693,15 +792,28 @@ async function tgFile(api, fileId, max = 20 * 1024 * 1024) {
   const r = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${f.file_path}`);
   return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
 }
-async function videoFrames(buf, dur = 4, n = 4) { // кадры через ffmpeg (если установлен)
+async function videoFrames(buf, dur = 4, n = 4) { // равномерно извлекаем кадры через установленный FFmpeg
+  if (!Buffer.isBuffer(buf) || !buf.length || buf.length > 20 * 1024 * 1024) return [];
+  const seconds = Number.isFinite(Number(dur)) ? Math.max(1, Math.min(3600, Number(dur))) : 4;
+  const count = Math.max(1, Math.min(6, Math.floor(Number(n) || 4)));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bunny-'));
   try {
-    fs.writeFileSync(path.join(dir, 'in.mp4'), buf);
-    await new Promise((res, rej) => execFile('ffmpeg', ['-v', 'error', '-i', path.join(dir, 'in.mp4'),
-      '-vf', `fps=${(n / Math.max(dur, 1)).toFixed(4)},scale='min(768,iw)':-2`, '-frames:v', String(n), path.join(dir, 'f%d.jpg')],
-      { timeout: 30000 }, (e) => (e ? rej(e) : res())));
-    return fs.readdirSync(dir).filter((f) => f.startsWith('f')).sort().map((f) => img(fs.readFileSync(path.join(dir, f)))).filter(Boolean);
-  } catch { return []; } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
+    try { fs.chmodSync(dir, 0o700); } catch {}
+    const input = path.join(dir, 'input.mp4');
+    fs.writeFileSync(input, buf, { mode: 0o600 });
+    const fps = (count / seconds).toFixed(6);
+    await new Promise((res, rej) => execFile(FFMPEG_PATH, [
+      '-nostdin', '-hide_banner', '-loglevel', 'error', '-threads', '1', '-i', input,
+      '-an', '-vf', `fps=${fps},scale='min(768,iw)':-2`, '-frames:v', String(count), '-q:v', '4', '-y',
+      path.join(dir, 'f%02d.jpg'),
+    ], { timeout: 45000, maxBuffer: 1024 * 1024 }, (e) => (e ? rej(e) : res())));
+    return fs.readdirSync(dir).filter((f) => /^f\d+\.jpg$/.test(f))
+      .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]))
+      .slice(0, count).map((f) => img(fs.readFileSync(path.join(dir, f)))).filter(Boolean);
+  } catch (e) {
+    console.error('FFmpeg video processing:', e.code || e.message);
+    return [];
+  } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
 }
 async function attachFromMsg(c) { // -> {media, docs, unsupported}
   const m = c.msg, out = { media: [], docs: [] };
@@ -820,7 +932,7 @@ bot.on('chosen_inline_result', async (c) => {
 });
 
 // ---- Bunny Daily ----
-setInterval(async () => {
+dailyTimer = setInterval(async () => {
   for (const [id, u] of Object.entries(db)) {
     const dl = u.s?.tg?.daily; if (!dl || dl === '0') continue; // '0' — наследие старой версии, где числа превращались в строки
     const { hm, day } = clock(u.s.pv?.tz);
@@ -835,7 +947,17 @@ setInterval(async () => {
 }, 30000);
 
 // ======================= ЗАПУСК =======================
-app.listen(PORT, () => console.log('Bunny server on :' + PORT));
+execFile(FFMPEG_PATH, ['-version'], { timeout: 5000 }, (e, stdout) => {
+  if (e) console.error('FFmpeg не найден. Проверьте nixpacks.toml и FFMPEG_PATH:', e.message);
+  else console.log('FFmpeg ready:', String(stdout).split('\n')[0]);
+});
+app.use((err, req, res, next) => {
+  console.error('HTTP request error:', err.message);
+  if (res.headersSent) return next(err);
+  const status = err.status === 413 ? 413 : err.status === 400 ? 400 : 500;
+  res.status(status).json({ error: status === 413 ? 'payload_too_large' : status === 400 ? 'bad_request' : 'internal_error' });
+});
+httpServer = app.listen(PORT, () => console.log('Bunny server on :' + PORT));
 bot.api.getMe().then((i) => { BOT_USER ||= i.username; }).catch(() => {});
 bot.api.setMyCommands([
   { command: 'start', description: 'Начать' }, { command: 'new', description: 'Новый диалог' },
