@@ -5,7 +5,8 @@
   "type": "module",
   "main": "bunny-server.js",
   "scripts": {
-    "start": "node bunny-server.js"
+    "start": "node bunny-server.js",
+    "check": "node --check bunny-server.js && node scripts/smoke-check.mjs"
   },
   "engines": {
     "node": ">=20"
