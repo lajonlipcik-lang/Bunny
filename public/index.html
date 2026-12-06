@@ -764,6 +764,8 @@ var TKI='<svg class="tki" viewBox="22 18 176 168"><use href="#bunny"/></svg>';
 function apiH(){return {'Content-Type':'application/json','X-Init-Data':(tgw&&tgw.initData)||''}}
 function botSave(){if(!API)return;clearTimeout(botTm);botTm=setTimeout(function(){fetch(API+'/api/settings',{method:'PUT',headers:apiH(),body:JSON.stringify({t:PS.t,s:JSON.parse(PS.last)})}).then(function(r){PS.bot=r.ok?1:0}).catch(function(){PS.bot=0})},600)}
 function botPull(){if(!API)return;fetch(API+'/api/settings',{headers:apiH()}).then(function(r){return r.json()}).then(function(d){PS.bot=1;if(d&&d.s&&d.t>PS.t){psApply(d.s);PS.t=d.t;PS.last=JSON.stringify(psGet());psLoc();var a=document.activeElement;if(!(a&&/INPUT|TEXTAREA/.test(a.tagName))&&S.sub!='chat2')render(1)}else if(!d||!d.t||d.t<PS.t)botSave()}).catch(function(){PS.bot=0})}
+function botFlush(){if(!API||!PS.last)return;clearTimeout(botTm);try{fetch(API+'/api/settings',{method:'PUT',headers:apiH(),keepalive:true,body:JSON.stringify({t:PS.t,s:JSON.parse(PS.last)})})}catch(x){}}
+document.addEventListener('visibilitychange',function(){if(document.hidden)botFlush()});window.addEventListener('pagehide',botFlush);
 botPull();setInterval(botPull,30000);document.addEventListener('visibilitychange',function(){if(!document.hidden)botPull()});
 function cTxt(t){return esc(t).replace(/\n/g,'<br>')}
 function dispName(){var n=S.me&&S.me.name;if(typeof n=='string'&&n.trim())return n.trim();var u=tgw&&tgw.initDataUnsafe&&tgw.initDataUnsafe.user,f=u&&u.first_name;if(typeof f=='string'&&f.trim())return f.trim();return 'друг'}
