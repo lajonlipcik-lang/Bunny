@@ -851,6 +851,7 @@ app.patch('/api/admin/users/:id', (q, r) => {
     if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1e9) return r.status(400).json({ error: 'invalid_tokens' });
     const delta = amount - (Number(u.tok) || 0); u.tok = amount; u.led ||= [];
     u.led.push({ t: Date.now(), n: delta, why: 'admin_adjustment' });
+    if (delta > 0) { u.tokenNotices ||= []; u.tokenNotices.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, amount: delta, at: Date.now() }); if (u.tokenNotices.length > 20) u.tokenNotices.shift(); }
   }
   if (body.planLevel !== undefined || body.planUntil !== undefined) {
     const lvl = Number(body.planLevel ?? u.plan?.lvl ?? 0), until = Number(body.planUntil ?? u.plan?.until ?? 0);
@@ -903,9 +904,10 @@ app.get('/api/admin/backup', (q, r) => {
 
 app.get('/api/me', auth, (q, r) => {
   const u = U(q.uid); rememberName(u, q.tgName);
-  const lvl = level(u), use = usage(u);
+  const lvl = level(u), use = usage(u), tokenNotices = (u.tokenNotices || []).splice(0);
+  if (tokenNotices.length) save();
   r.json({
-    name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
+    tokenNotices, name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
     used: use.n, lim: LIMITS[lvl], reset: resetIn(u), win: WINDOW_H[lvl], mem: u.mem.length, search: SEARCH_ON,
     ref: { link: BOT_USER ? `https://t.me/${BOT_USER}?start=ref_${q.uid}` : '', n: u.refs || 0, earned: u.refEarned || 0, bonus: REF_BONUS },
   });
