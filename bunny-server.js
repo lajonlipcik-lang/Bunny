@@ -807,7 +807,7 @@ app.get('/api/cg/*', auth, async (q, r) => {
   const url = `${CG}${p}?${qs}`, hit = cgCache.get(url), ttl = p === '/coins/markets' ? 45e3 : 300e3;
   if (hit && Date.now() - hit.t < ttl) return r.type('json').send(hit.body);
   try {
-    const u = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'bunny-app', ...(CG_KEY && { 'x-cg-demo-api-key': CG_KEY }) }, signal: AbortSignal.timeout(10000) });
+    const u = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'bunny-app', ...(CG_KEY && { 'x-cg-demo-api-key': CG_KEY }) }, signal: AbortSignal.timeout(25000) });
     if (!u.ok) throw new Error('cg ' + u.status);
     const body = await u.text();
     if (cgCache.size > 300) cgCache.delete(cgCache.keys().next().value);
