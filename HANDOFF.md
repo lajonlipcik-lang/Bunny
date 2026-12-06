@@ -4,18 +4,20 @@
 
 ## Файлы
 - `bunny-server.js` — весь сервер (бот на grammy + API на express).
-- `public/index.html` — мини-апп. `public/bunny.svg` — логотип.
+- `index.html` — мини-апп в текущей корневой структуре (также поддерживается `public/index.html`). `bunny.svg` — логотип.
 - `package.json` (express 4, grammy, mammoth, pdf-parse 1.1.1 и better-sqlite3), `railway.json`, `nixpacks.toml` (ставит ffmpeg и инструменты сборки SQLite), `env.example.txt`, `.gitignore`.
 - Данные пользователей хранятся в SQLite (`/data/bunny.sqlite`); старый `data.json` и связанные медиа автоматически переносятся в SQLite/новую папку media; JSON сохраняется как `data.json.migrated*.bak`.
 
 ## Деплой на Railway (по шагам)
 1. Залей папку в GitHub-репозиторий → Railway → **New Project → Deploy from GitHub repo**.
-2. **Variables**: `BOT_TOKEN` (от @BotFather) и `OPENROUTER_KEY` (openrouter.ai/keys, пополнить баланс). Остальное см. `.env.example`.
+2. **Variables**: `BOT_TOKEN` (от @BotFather) и `OPENROUTER_KEY` (openrouter.ai/keys, пополнить баланс). Остальное см. `env.example.txt`.
 3. **Settings → Networking → Generate Domain** (https-домен). `WEBAPP_URL` задавать не нужно — берётся из `RAILWAY_PUBLIC_DOMAIN`. После появления домена сделай Redeploy.
 4. **Volume**: добавь Volume, mount path `/data`. Без него SQLite, история, баланс и подписки сотрутся при каждом деплое. `DATA_DIR` берётся из `RAILWAY_VOLUME_MOUNT_PATH` сам.
-5. Реплика одна (бот работает через long polling, две реплики дадут ошибку 409).
-6. BotFather: `/setdomain` → домен; для режима `@бот` в любом чате: `/setinline` и `/setinlinefeedback` → Enabled.
-7. Свой Telegram id в `ADMIN_ID` — тогда работают `/stats` и алерты «все модели упали».
+5. **Backups**: в настройках подключённого Volume открой вкладку Backups и включи Daily (хранение 6 дней) или Weekly (27 дней); перед крупными изменениями можно сделать Manual backup. Проверь, что последняя резервная копия появилась.
+6. Реплика одна (бот работает через long polling; Railway Volumes также не поддерживают несколько реплик одного сервиса).
+7. В Variables добавь `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`, чтобы при деплое сервер получил время завершить запросы и закрыть SQLite корректно.
+8. BotFather: `/setdomain` → домен; для режима `@бот` в любом чате: `/setinline` и `/setinlinefeedback` → Enabled.
+9. Свой Telegram id в `ADMIN_ID` — тогда работают `/stats` и алерты «все модели упали`.
 
 ## Автопереключение моделей (`callLLM`, `llmStream`)
 - У каждой модели из приложения своя **цепочка** `провайдер:модель`: сначала её собственная, затем запасные того же уровня, затем более простых уровней, затем аварийный список. Провайдеры: openrouter, openai, deepseek, groq, gemini (нужен ключ хотя бы одного; чем больше ключей, тем надёжнее).
@@ -38,6 +40,11 @@
 
 ## API (заголовок `X-Init-Data`)
 `GET/PUT /api/settings`, `GET /api/history`, `POST /api/history/clear`, `POST /api/chat` (стрим text/plain; 402 — лимит, 429 — уже идёт ответ, 413 — большой файл, 502 — все модели не ответили), `GET /api/me`, `/api/memory`, `/api/pay/invoice`, `GET /api/cg/*` (прокси CoinGecko), `GET /api/media/:id`, `GET /health`.
+
+## Автоматическая проверка
+- GitHub Actions (`.github/workflows/ci.yml`) устанавливает Node.js 20, FFmpeg и npm-зависимости.
+- `npm run check` проверяет синтаксис сервера, JSON-конфигурацию, SQLite WAL/транзакцию и сохранность записи после закрытия и повторного открытия БД.
+- Это CI-smoke-test, а не замена боевому тесту Telegram/OpenRouter/Railway.
 
 ## Чек-лист
 1. `/start` → кнопка «Открыть Bunny», имя не спрашивает.
