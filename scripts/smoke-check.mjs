@@ -38,7 +38,10 @@ try {
     .map((match) => match[1].trim()).filter(Boolean);
   assert.ok(inlineScripts.length, 'Mini App inline script must exist');
   inlineScripts.forEach((code, index) => new vm.Script(code, { filename: `mini-app-inline-${index + 1}.js` }));
-  console.log('Mini App inline JavaScript syntax + mirrored entry files: PASS');
+  assert.match(appHtml, /function pullMe\(\)[\s\S]*?\/api\/me/, 'Mini App must load the live server token balance');
+  assert.match(appHtml, /if\(S\.err=='blocked'\)\{checkAccess\(true\);return\}/, 'Blocked access must be revalidated against the server');
+  assert.doesNotMatch(appHtml, /closest\('\[data-er="recheck"\]'\)[\s\S]{0,180}errClear\(\)/, 'Recheck must not clear a blocked screen without server confirmation');
+  console.log('Mini App inline JavaScript syntax + token/access regression checks + mirrored entry files: PASS');
   console.log('SQLite WAL + transaction + restart persistence: PASS');
   console.log('Railway/package JSON configuration: PASS');
 } finally {
