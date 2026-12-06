@@ -1102,9 +1102,9 @@ bot.on('message:successful_payment', async (c) => {
     msg = 'Оплата прошла ⭐ Зачислено ' + fmt(x.p.tok) + ' токенов. Баланс: ' + fmt(u.tok) + '.';
   } else {
     const recurringRenewal = Boolean(sp.is_recurring) && !sp.is_first_recurring;
-    const previousSubscriptionCharge = u.plan?.subscriptionCharge || null;
+    const previousSubscriptionCharge = u.plan?.pendingCancelCharge || (u.plan?.sub ? u.plan.subscriptionCharge : null);
     let previousCancelFailed = false;
-    if (!recurringRenewal && u.plan?.sub && previousSubscriptionCharge && previousSubscriptionCharge !== ch) {
+    if (!recurringRenewal && previousSubscriptionCharge && previousSubscriptionCharge !== ch) {
       try {
         const cancelled = await tg('editUserStarSubscription', { user_id: Number(c.from.id), telegram_payment_charge_id: previousSubscriptionCharge, is_canceled: true });
         if (!cancelled) previousCancelFailed = true;
