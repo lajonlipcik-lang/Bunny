@@ -90,7 +90,13 @@ try {
   const giftedSync = serverSource.lastIndexOf('await supaSyncChain', giftedLog);
   const giftedFlush = serverSource.lastIndexOf('flush();', giftedLog);
   assert.ok(giftedFlush >= 0 && giftedSync > giftedFlush && giftedLog > giftedSync, 'Admin gifted subscriptions must flush and wait for Supabase sync before confirmation');
-  assert.match(appHtml, /Bunny предупреждает|bunny-public-notice/);
+  assert.match(appHtml, /bunny-public-notice/);
+  assert.match(appHtml, /bunny-notice-mark/);
+  assert.match(appHtml, /ИНФОРМАЦИЯ О BUNNY/);
+  assert.match(appHtml, /backdrop-filter:blur\\(18px\\)/);
+  assert.match(appHtml, /font:700 13px\\/1\\.35 Onest/);
+  assert.match(appHtml, /Показать сообщение полностью/);
+  assert.match(appHtml, /MAINT\.noticeDismissed=MAINT\.notice/);
   console.log('Mini App inline JavaScript syntax + token/access regression checks + mirrored entry files: PASS');
   console.log('SQLite WAL + transaction + restart persistence: PASS');
   console.log('Railway/package JSON configuration: PASS');
