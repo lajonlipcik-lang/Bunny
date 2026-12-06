@@ -164,14 +164,28 @@ const flush = () => {
 };
 const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 400); };
 let shuttingDown = false;
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
+let httpServer;
+let dailyTimer;
+async function shutdown(sig) {
   if (shuttingDown) return;
   shuttingDown = true;
+  console.log('Graceful shutdown:', sig);
   clearTimeout(saveTimer);
+  if (dailyTimer) clearInterval(dailyTimer);
+  try { await bot.stop(); } catch (e) { console.error('Bot stop:', e.message); }
+  await new Promise((resolve) => {
+    if (!httpServer?.listening) return resolve();
+    const forceClose = setTimeout(() => httpServer?.closeAllConnections?.(), 10000);
+    forceClose.unref?.();
+    httpServer.close(() => { clearTimeout(forceClose); resolve(); });
+    httpServer.closeIdleConnections?.();
+  });
   flush();
-  try { sql.pragma('wal_checkpoint(TRUNCATE)'); sql.close(); } catch (e) { console.error('SQLite close:', e.message); }
+  try { sql.pragma('wal_checkpoint(TRUNCATE)'); sql.close(); }
+  catch (e) { console.error('SQLite close:', e.message); }
   process.exit(0);
-});
+}
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { void shutdown(sig); });
 
 const U = (id) => {
   const u = (db[String(id)] ??= { c: Date.now(), t: 0, s: { model: 'Bunny Fast', tg: {}, pv: {}, me: {}, sk: {} }, h: [] });
@@ -918,7 +932,7 @@ bot.on('chosen_inline_result', async (c) => {
 });
 
 // ---- Bunny Daily ----
-setInterval(async () => {
+dailyTimer = setInterval(async () => {
   for (const [id, u] of Object.entries(db)) {
     const dl = u.s?.tg?.daily; if (!dl || dl === '0') continue; // '0' — наследие старой версии, где числа превращались в строки
     const { hm, day } = clock(u.s.pv?.tz);
@@ -943,7 +957,7 @@ app.use((err, req, res, next) => {
   const status = err.status === 413 ? 413 : err.status === 400 ? 400 : 500;
   res.status(status).json({ error: status === 413 ? 'payload_too_large' : status === 400 ? 'bad_request' : 'internal_error' });
 });
-app.listen(PORT, () => console.log('Bunny server on :' + PORT));
+httpServer = app.listen(PORT, () => console.log('Bunny server on :' + PORT));
 bot.api.getMe().then((i) => { BOT_USER ||= i.username; }).catch(() => {});
 bot.api.setMyCommands([
   { command: 'start', description: 'Начать' }, { command: 'new', description: 'Новый диалог' },
