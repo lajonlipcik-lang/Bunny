@@ -733,7 +733,8 @@ function errClear(){S.err=null;MK.t=0;render()}
 function errRender(){var a=$('#app');a.className='still';a.innerHTML=ERR(S.err);document.body.classList.add('nonav');try{tgw.BackButton.hide()}catch(x){}window.scrollTo(0,0)}
 document.addEventListener('click',function(e){var x=e.target.closest('[data-er]');if(!x)return;hap();var v=x.dataset.er;
  if(v=='home'){S.err=null;S.sub=null;S.tab=0;return render()}
- if(v=='pro'){S.err=null;S.sub='pro';return render()}\n if(S.err=='blocked'){checkAccess();return}
+ if(v=='pro'){S.err=null;S.sub='pro';return render()}
+ if(S.err=='blocked'){checkAccess();return}
  if(S.err=='offline'&&navigator.onLine===false)return toast('Сети всё ещё нет');
  errClear()});
 window.addEventListener('offline',function(){showErr('offline')});
