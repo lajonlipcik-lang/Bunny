@@ -198,7 +198,6 @@ async function syncSupabase(changedIds = []) {
   const run = async () => {
     let rows;
     const initialPull = !supaInitialSyncAttempted;
-    supaInitialSyncAttempted = true;
     if (initialPull) {
       const remote = [];
       for (let offset = 0; ; offset += 1000) {
@@ -250,6 +249,9 @@ async function syncSupabase(changedIds = []) {
         body: JSON.stringify(rows.slice(i, i + 20)),
       });
     }
+    // Mark the initial cloud restore complete only after every read/write succeeded.
+    // If Supabase is temporarily unavailable, the next save/startup retries the full merge.
+    if (initialPull) supaInitialSyncAttempted = true;
     console.log('Supabase sync: synchronized changed users:', rows.length);
   };
   supaSyncChain = supaSyncChain.then(run).catch((e) => {
@@ -1119,16 +1121,32 @@ app.use((err, req, res, next) => {
   const status = err.status === 413 ? 413 : err.status === 400 ? 400 : 500;
   res.status(status).json({ error: status === 413 ? 'payload_too_large' : status === 400 ? 'bad_request' : 'internal_error' });
 });
-httpServer = app.listen(PORT, () => console.log('Bunny server on :' + PORT));
-bot.api.getMe().then((i) => { BOT_USER ||= i.username; }).catch(() => {});
-bot.api.setMyCommands([
-  { command: 'start', description: 'Начать' }, { command: 'new', description: 'Новый диалог' },
-  { command: 'model', description: 'Выбрать модель' }, { command: 'balance', description: 'Тариф и токены' }, { command: 'memory', description: 'Что Bunny помнит' },
-  { command: 'forget', description: 'Забыть всё' }, { command: 'search', description: 'Поиск по истории' },
-  { command: 'invite', description: 'Пригласить друзей' }, { command: 'paysupport', description: 'Поддержка по оплате' },
-]).catch(() => {});
-if (WEBAPP.startsWith('https://')) bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Open Bunny', web_app: { url: WEBAPP } } }).catch(() => {});
-bot.start({
-  allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'inline_query', 'chosen_inline_result', 'stopped_message_generation'],
-  onStart: (i) => console.log('Bot @' + i.username),
+async function startRuntime() {
+  // Restore cloud state before exposing the API or starting the bot, so /api/me,
+  // settings and subscription checks never see an empty in-memory database first.
+  if (supaEnabled) {
+    console.log('Supabase sync: restoring shared user state before startup');
+    await syncSupabase([]);
+    if (!supaInitialSyncAttempted) console.error('Supabase initial restore failed; continuing with SQLite fallback and retrying on next save');
+  } else {
+    console.warn('Supabase is not configured; persistent state requires a Railway Volume mounted at /data');
+  }
+
+  httpServer = app.listen(PORT, () => console.log('Bunny server on :' + PORT));
+  bot.api.getMe().then((i) => { BOT_USER ||= i.username; }).catch(() => {});
+  bot.api.setMyCommands([
+    { command: 'start', description: 'Начать' }, { command: 'new', description: 'Новый диалог' },
+    { command: 'model', description: 'Выбрать модель' }, { command: 'balance', description: 'Тариф и токены' }, { command: 'memory', description: 'Что Bunny помнит' },
+    { command: 'forget', description: 'Забыть всё' }, { command: 'search', description: 'Поиск по истории' },
+    { command: 'invite', description: 'Пригласить друзей' }, { command: 'paysupport', description: 'Поддержка по оплате' },
+  ]).catch(() => {});
+  if (WEBAPP.startsWith('https://')) bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Open Bunny', web_app: { url: WEBAPP } } }).catch(() => {});
+  void bot.start({
+    allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'inline_query', 'chosen_inline_result', 'stopped_message_generation'],
+    onStart: (i) => console.log('Bot @' + i.username),
+  });
+}
+void startRuntime().catch((e) => {
+  console.error('Bunny startup failed:', e.message);
+  process.exit(1);
 });
