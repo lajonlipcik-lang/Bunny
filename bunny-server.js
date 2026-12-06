@@ -231,7 +231,8 @@ function cleanSettings(s) {
   let sk = {};
   try { const j = JSON.stringify(s.sk ?? {}); if (j.length < 10000) sk = JSON.parse(j); } catch {}
   const me = prim(s.me); me.name = cleanName(s.me?.name);
-  return { model: MODELS[s.model] ? s.model : 'Bunny Fast', tg: prim(s.tg), pv, me, sk };
+  const fav = prim(s.fav);
+  return { fav, model: MODELS[s.model] ? s.model : 'Bunny Fast', lang: str(s.lang, 24), tg: prim(s.tg), pv, me, sk };
 }
 
 // ======================= ФОТО / ВИДЕО / ДОКУМЕНТЫ =======================
@@ -645,8 +646,10 @@ app.get('/api/me', auth, (q, r) => {
 app.get('/api/settings', auth, (q, r) => { const u = U(q.uid); rememberName(u, q.tgName); r.json({ t: u.t, s: u.s, name: displayName(u) }); });
 app.put('/api/settings', auth, (q, r) => {
   const u = U(q.uid), t = Number(q.body?.t);
-  if (t > u.t) { u.t = t; u.s = cleanSettings(q.body.s); rememberName(u, q.tgName); save(); }
-  r.sendStatus(204);
+  if (Number.isSafeInteger(t) && t > u.t && q.body?.s && typeof q.body.s === 'object') {
+    u.t = t; u.s = cleanSettings(q.body.s); rememberName(u, q.tgName); save();
+  }
+  r.json({ t: u.t, s: u.s, name: displayName(u) });
 });
 app.get('/api/history', auth, (q, r) => r.json(U(q.uid).h.slice(-50)));
 app.get('/api/history/search', auth, (q, r) => r.json(searchHistory(U(q.uid), q.query.q)));
