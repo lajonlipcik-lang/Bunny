@@ -82,6 +82,9 @@ try {
   assert.doesNotMatch(appHtml, /closest\('\[data-er="recheck"\]'\)[\s\S]{0,180}errClear\(\)/, 'Recheck must not clear a blocked screen without server confirmation');
 
   assert.ok(appHtml.includes("402:'Недостаточно токенов 🐰 Пополните баланс или дождитесь ежедневного начисления. Запрос не отправлен ИИ.'"), 'Mini App must explain that insufficient wallet balance blocks provider requests');
+  assert.match(appHtml, /Генерация фото и видео временно недоступна\. Токены не списываются\./, 'Image/video generation must be clearly marked unavailable and not imply a token top-up is needed');
+  assert.match(appHtml, /if\(v=='ggo'\)\{toast\('Генерация фото и видео временно недоступна\. Токены не списываются\.'\);return\}/, 'Unavailable generation action must not redirect users to top-up');
+  assert.match(appHtml, /Создать фото','Временно недоступно'[\s\S]*?Создать видео','Временно недоступно'/, 'Generator catalog must not advertise token prices while generation is unavailable');
 
   const giftedLog = serverSource.indexOf("adminLog('plan_gifted'");
   const giftedSync = serverSource.lastIndexOf('await supaSyncChain', giftedLog);
