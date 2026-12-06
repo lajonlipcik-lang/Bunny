@@ -107,10 +107,22 @@ async function tg(method, body) { // прямой вызов Bot API: новые
 
 // ======================= ХРАНИЛИЩЕ (SQLite + миграция старого data.json) =======================
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(DATA_DIR, 0o700); } catch {}
 const DB_FILE = path.join(DATA_DIR, 'bunny.sqlite');
 const LEGACY_DB_FILE = path.join(DATA_DIR, 'data.json');
+const LEGACY_PROJECT_DATA_DIR = path.join(__dir, 'data');
+const LEGACY_PROJECT_DB_FILE = path.join(LEGACY_PROJECT_DATA_DIR, 'data.json');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
+const LEGACY_PROJECT_MEDIA_DIR = path.join(LEGACY_PROJECT_DATA_DIR, 'media');
 fs.mkdirSync(MEDIA_DIR, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(MEDIA_DIR, 0o700); } catch {}
+// Если Volume /data подключили после первого запуска, ищем старые данные и в прежней папке проекта.
+const LEGACY_SOURCE = fs.existsSync(LEGACY_DB_FILE) ? LEGACY_DB_FILE
+  : path.resolve(LEGACY_PROJECT_DB_FILE) !== path.resolve(LEGACY_DB_FILE) && fs.existsSync(LEGACY_PROJECT_DB_FILE) ? LEGACY_PROJECT_DB_FILE : null;
+if (LEGACY_SOURCE && path.resolve(LEGACY_PROJECT_MEDIA_DIR) !== path.resolve(MEDIA_DIR) &&
+    fs.existsSync(LEGACY_PROJECT_MEDIA_DIR) && fs.readdirSync(MEDIA_DIR).length === 0) {
+  fs.cpSync(LEGACY_PROJECT_MEDIA_DIR, MEDIA_DIR, { recursive: true, force: false, errorOnExist: false });
+}
 const sql = new Database(DB_FILE);
 sql.pragma('journal_mode = WAL');
 sql.pragma('synchronous = FULL');
@@ -124,8 +136,8 @@ for (const row of storedUsers) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('SQLite: некорректная запись пользователя ' + row.telegram_id);
   db[String(row.telegram_id)] = value;
 }
-if (!storedUsers.length && fs.existsSync(LEGACY_DB_FILE)) {
-  const legacy = JSON.parse(fs.readFileSync(LEGACY_DB_FILE, 'utf8'));
+if (!storedUsers.length && LEGACY_SOURCE) {
+  const legacy = JSON.parse(fs.readFileSync(LEGACY_SOURCE, 'utf8'));
   if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy)) throw new Error('Старый data.json повреждён или имеет неверный формат; запуск остановлен во избежание потери данных.');
   const putUser = sql.prepare('INSERT INTO users (telegram_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(telegram_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at');
   const migrate = sql.transaction((entries) => {
@@ -133,7 +145,7 @@ if (!storedUsers.length && fs.existsSync(LEGACY_DB_FILE)) {
     for (const [id, value] of entries) putUser.run(String(id), JSON.stringify(value), now);
   });
   migrate(Object.entries(legacy));
-  const backup = LEGACY_DB_FILE + '.migrated.bak';
+  const backup = LEGACY_SOURCE + '.migrated.bak';
   if (!fs.existsSync(backup)) fs.renameSync(LEGACY_DB_FILE, backup);
   else fs.unlinkSync(LEGACY_DB_FILE);
   try { fs.chmodSync(backup, 0o600); } catch {}
