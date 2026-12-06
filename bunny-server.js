@@ -543,7 +543,7 @@ const busy = new Set();
 // Не просим LLM угадывать свою инфраструктуру: после fallback это часто приводит к ложным заявлениям.
 function asksRuntimeIdentity(text) {
   const q = String(text || '').toLowerCase();
-  return /\\b(groq|openrouter|deepseek|openai|gemini|anthropic)\\b|какая\\s+(?:именно\\s+)?модель|назови\\s+(?:точную\\s+)?верси|кто\\s+(?:тебя|вас)\\s+разработал|кто\\s+создал\\s+(?:тебя|вас)|какой\\s+провайдер|какая\\s+нейросеть|какая\\s+llm|model\\s+(?:id|version)|who\\s+(?:made|developed)\\s+you|which\\s+model\\s+(?:are|is)\\s+(?:you|running)/i.test(q);
+  return /\b(groq|openrouter|deepseek|openai|gemini|anthropic)\b|какая\s+(?:именно\s+)?модель|назови\s+(?:точную\s+)?верси|кто\s+(?:тебя|вас)\s+разработал|кто\s+создал\s+(?:тебя|вас)|какой\s+провайдер|какая\s+нейросеть|какая\s+llm|model\s+(?:id|version)|who\s+(?:made|developed)\s+you|which\s+model\s+(?:are|is)\s+(?:you|running)/i.test(q);
 }
 const PROVIDER_LABELS = { openrouter: 'OpenRouter', openai: 'OpenAI API', deepseek: 'DeepSeek API', groq: 'Groq API', gemini: 'Google Gemini API' };
 function modelDeveloper(modelId) {
@@ -570,7 +570,7 @@ function runtimeIdentityReply(selectedName, used) {
     used.p === 'groq' ? 'Важно: Groq здесь — провайдер/инфраструктура запуска, а не обязательно разработчик самой модели.' : '',
     'Параметры запроса: потоковая генерация включена (stream=true); Bunny не задаёт temperature и max_tokens в этом запросе — применяются значения провайдера по умолчанию. Внутренние параметры модели (число весов, архитектура и прочие закрытые характеристики) через API не предоставляются.',
     'Если сработало резервное переключение, здесь указан фактический backend, который обслужил ответ, а не только выбранное название в меню.',
-  ].filter(Boolean).join('\\n');
+  ].filter(Boolean).join('\n');
 }
 // opts: text, media, docs, silent (служебный запрос: без истории и лимитов), ephemeral (inline: без истории), tgName, onStatus
 async function ask(uid, { text = '', media = [], docs = [], silent = false, ephemeral = false, tgName, onStatus } = {}, onChunk = () => {}, signal) {
