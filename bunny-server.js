@@ -584,9 +584,9 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     rememberName(u, tgName);
     const s = u.s, pv = s.pv || {}, name = s.me?.name, lvl = level(u), use = usage(u, !silent);
     const hasPriorConversation = u.h.some((x) => x.r === 'u' || x.r === 'a');
-    if (!silent && use.n >= LIMITS[lvl]) throw Object.assign(new Error('limit'), { status: 402, code: 'limit' });
+    // Общий лимит сообщений заменён на единый токенный кошелёк; use.n остаётся только статистикой.
     let mname = MODELS[s.model] && MODELS[s.model].lvl <= lvl ? s.model : 'Bunny Fast';
-    if (SUBLIMITS[mname] && (use.by[mname] || 0) >= SUBLIMITS[mname]) mname = 'Claude Opus 5.5'; // отдельный лимит модели исчерпан
+    // Стоимость выбранной модели учитывается коэффициентом Bunny-токенов; скрытых квот сообщений нет.
     const m = MODELS[mname];
     const hasVideo = media.some((x) => x.kind === 'video');
     const canSearch = SEARCH_ON && !silent && flag(s.tg.search);
