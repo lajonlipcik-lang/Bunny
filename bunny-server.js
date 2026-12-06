@@ -1,0 +1,850 @@
+// Bunny 🐰 — Telegram-бот + API мини-аппа. Node 18+.
+// Один «мозг» на бота и мини-апп: общая история, настройки, память, баланс и подписка.
+// Запуск: npm i && node --env-file=.env bunny-server.js   (см. HANDOFF.md)
+import { Bot, InlineKeyboard } from 'grammy';
+import express from 'express';
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { execFile } from 'child_process';
+
+const __dir = path.dirname(fileURLToPath(import.meta.url));
+const {
+  BOT_TOKEN, WEBAPP_URL, LLM_KEY, OPENROUTER_KEY, OPENAI_KEY, DEEPSEEK_KEY, GROQ_KEY, GEMINI_KEY,
+  CG_KEY, TAVILY_KEY, ADMIN_ID, SUPPORT_CONTACT, BOT_USERNAME,
+  LLM_URL = 'https://api.openai.com/v1/chat/completions',
+  MODEL_MAP, CHAIN_FREE, CHAIN_PRO, CHAIN_MAX,
+  FREE_LIMIT = '100', FREE_RESET_HOURS = '48', PRO_LIMIT = '600', MAX_LIMIT = '3000',
+  FIRST_BYTE_MS = '30000', IDLE_MS = '45000',
+  RAILWAY_PUBLIC_DOMAIN, RAILWAY_VOLUME_MOUNT_PATH,
+  PORT = 3000, DATA_DIR = RAILWAY_VOLUME_MOUNT_PATH || path.join(__dir, 'data'),
+} = process.env;
+const WEBAPP = WEBAPP_URL || (RAILWAY_PUBLIC_DOMAIN ? 'https://' + RAILWAY_PUBLIC_DOMAIN : '');
+const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+
+// ======================= ТАРИФЫ, ЦЕНЫ, ЛИМИТЫ (держать в синхроне с index.html) =======================
+// ---- Провайдеры ИИ (любой OpenAI-совместимый API). Нужен ключ ХОТЯ БЫ ОДНОГО; проще всего OPENROUTER_KEY — там есть все модели.
+const PROVIDERS = {
+  openrouter: { url: 'https://openrouter.ai/api/v1/chat/completions', key: OPENROUTER_KEY, headers: { 'HTTP-Referer': WEBAPP || 'https://t.me', 'X-Title': 'Bunny' } },
+  openai: { url: LLM_URL, key: OPENAI_KEY || LLM_KEY },
+  deepseek: { url: 'https://api.deepseek.com/chat/completions', key: DEEPSEEK_KEY },
+  groq: { url: 'https://api.groq.com/openai/v1/chat/completions', key: GROQ_KEY },
+  gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: GEMINI_KEY },
+};
+if (!BOT_TOKEN || !Object.values(PROVIDERS).some((p) => p.key)) {
+  console.error('Нужны BOT_TOKEN и ключ хотя бы одного провайдера ИИ (OPENROUTER_KEY / OPENAI_KEY / DEEPSEEK_KEY / GROQ_KEY / GEMINI_KEY)'); process.exit(1);
+}
+// Цепочка = список «провайдер:модель» через запятую. Первая рабочая отвечает, при ошибке мгновенно берётся следующая.
+const parseChain = (s) => String(s || '').split(',').map((x) => x.trim()).filter((x) => x.includes(':'))
+  .map((x) => ({ p: x.slice(0, x.indexOf(':')).trim().toLowerCase(), id: x.slice(x.indexOf(':') + 1).trim() }))
+  .filter((c) => c.id && PROVIDERS[c.p]?.key);
+const TIER = [ // запасные цепочки по уровням (переопределяются CHAIN_FREE / CHAIN_PRO / CHAIN_MAX)
+  CHAIN_FREE || 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat,gemini:gemini-2.5-flash,openai:gpt-4o-mini,groq:llama-3.3-70b-versatile,openrouter:openai/gpt-5.4-mini',
+  CHAIN_PRO || 'openrouter:anthropic/claude-sonnet-5.5,openrouter:openai/gpt-6-sol,openrouter:deepseek/deepseek-v4-pro,openai:gpt-4o,gemini:gemini-2.5-flash',
+  CHAIN_MAX || 'openrouter:anthropic/claude-opus-5.5,openrouter:openai/gpt-6-astra,openrouter:anthropic/claude-sonnet-5.5,openai:gpt-4o',
+].map(parseChain);
+const LAST_RESORT = parseChain('openai:gpt-4o-mini,openrouter:openai/gpt-5.4-mini,gemini:gemini-2.5-flash,deepseek:deepseek-chat,groq:llama-3.3-70b-versatile');
+// Любимая модель для каждой модели из приложения (id уточняйте у провайдера или через MODEL_MAP='{"Claude Sonnet 5.5":"openrouter:anthropic/claude-sonnet-5.5"}')
+const PREFERRED = {
+  'DeepSeek V4.1 Flash': 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat',
+  'Qwen 3.7 Plus': 'openrouter:qwen/qwen3.6-plus',
+  'Claude Sonnet 5.5': 'openrouter:anthropic/claude-sonnet-5.5',
+  'GPT-5.6 Sol': 'openrouter:openai/gpt-6-sol',
+  'DeepSeek V4 Pro': 'openrouter:deepseek/deepseek-v4-pro,deepseek:deepseek-chat',
+  'Claude Opus 5.5': 'openrouter:anthropic/claude-opus-5.5',
+  'GPT-6 Astra': 'openrouter:openai/gpt-6-astra',
+  'Claude Fable 5.2': 'openrouter:anthropic/claude-fable-5.2',
+};
+let override = {}; try { override = JSON.parse(MODEL_MAP || '{}'); } catch { console.error('MODEL_MAP: неверный JSON, игнорирую'); }
+const uniq = (a) => { const seen = new Set(); return a.filter((c) => { const k = c.p + ':' + c.id; return !seen.has(k) && seen.add(k); }); };
+// Модели из приложения -> уровень доступа (0 бесплатно, 1 Pro, 2 Pro Max) и цепочка провайдеров (свои + запасные + более простые уровни)
+const MODELS = Object.fromEntries([
+  ['Bunny Fast', 0], ['DeepSeek V4.1 Flash', 0], ['Qwen 3.7 Plus', 0],
+  ['Bunny Pro', 1], ['Claude Sonnet 5.5', 1], ['GPT-5.6 Sol', 1], ['DeepSeek V4 Pro', 1],
+  ['Claude Opus 5.5', 2], ['GPT-6 Astra', 2], ['Claude Fable 5.2', 2],
+].map(([n, l]) => [n, { lvl: l, chain: uniq([...parseChain(override[n] || PREFERRED[n]), ...TIER.slice(0, l + 1).reverse().flat(), ...LAST_RESORT]) }]));
+if (!MODELS['Bunny Fast'].chain.length) { console.error('Нет ни одной рабочей модели: проверьте ключи провайдеров'); process.exit(1); }
+const FALLBACK_NAME = 'друг';
+// ---- ЛИМИТЫ СООБЩЕНИЙ ----
+// Free: FREE_LIMIT сообщений за окно FREE_RESET_HOURS (по умолчанию 100 за 48 ч, окно стартует с первого сообщения и сбрасывается само).
+// Pro / Pro Max: окно 24 ч. У Claude Fable 5.2 отдельный лимит (SUBLIMITS), после него ответ идёт через Opus.
+const LIMITS = [num(FREE_LIMIT, 100), num(PRO_LIMIT, 600), num(MAX_LIMIT, 3000)];
+const WINDOW_H = [num(FREE_RESET_HOURS, 48), 24, 24];
+const SUBLIMITS = { 'Claude Fable 5.2': 30 };
+const COST = { photo: 30, video: 250 };         // токенов за генерацию (генерация пока не подключена)
+const REF_BONUS = 30;                           // токенов обоим за приглашённого друга
+// Токены за Stars (⭐). Оплата ТОЛЬКО через Telegram Stars (валюта XTR).
+const PACKS = [{ tok: 500, stars: 450 }, { tok: 2000, stars: 1600 }, { tok: 5000, stars: 3600 }, { tok: 15000, stars: 9900 }];
+const PLANS = [
+  { lvl: 1, name: 'Bunny Pro', monthlyTok: 300, opts: [{ m: 1, stars: 990 }, { m: 3, stars: 2490 }, { m: 12, stars: 7490 }] },
+  { lvl: 2, name: 'Bunny Pro Max', monthlyTok: 1500, opts: [{ m: 1, stars: 2490 }, { m: 3, stars: 6490 }, { m: 12, stars: 19900 }] },
+];
+const PERIOD = { 1: '1 месяц', 3: '3 месяца', 12: '1 год' };
+const DAY = 86400e3;
+
+// ======================= УТИЛИТЫ =======================
+// Любое значение -> безопасная строка. Объекты отбрасываются (иначе появляется «[object Object]»).
+const str = (v, n = 60) => (['string', 'number', 'boolean'].includes(typeof v) ? String(v).trim().slice(0, n) : '');
+const cleanName = (v) => str(v, 60).replace(/[^\p{L}\p{N}\s'’-]/gu, '').trim().split(/\s+/)[0]?.slice(0, 24) || '';
+const flag = (v) => (v === undefined ? true : !(v === 0 || v === false || v === '0' || v === ''));
+const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const dateRu = (ms) => new Date(ms).toLocaleDateString('ru-RU');
+const clock = (tz) => {
+  const f = (o) => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz || undefined, hourCycle: 'h23', ...o }).format(new Date()); } catch { return null; } };
+  return { hm: f({ hour: '2-digit', minute: '2-digit' }), day: f({ dateStyle: 'short' }) };
+};
+async function tg(method, body) { // прямой вызов Bot API: новые методы (черновики, Stars) без привязки к версии grammy
+  const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw Object.assign(new Error(j.description || 'tg'), { code: j.error_code, retry: j.parameters?.retry_after });
+  return j.result;
+}
+
+// ======================= ХРАНИЛИЩЕ (JSON-файл; для роста — БД) =======================
+const DB_FILE = path.join(DATA_DIR, 'data.json');
+const MEDIA_DIR = path.join(DATA_DIR, 'media');
+fs.mkdirSync(MEDIA_DIR, { recursive: true });
+let db = {};
+try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { /* первый запуск */ }
+let saveTimer;
+const flush = () => {
+  try { fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db)); fs.renameSync(DB_FILE + '.tmp', DB_FILE); }
+  catch (e) { console.error('save:', e.message); }
+};
+const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 400); };
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flush(); process.exit(0); });
+
+const U = (id) => {
+  const u = (db[String(id)] ??= { c: Date.now(), t: 0, s: { model: 'Bunny Fast', tg: {}, pv: {}, me: {}, sk: {} }, h: [] });
+  u.mem ??= []; u.tok ??= 0; u.plan ??= { lvl: 0, until: 0 }; u.pay ??= []; u.led ??= []; u.use ??= {}; if (!('s' in u.use)) u.use = { s: 0, n: 0, by: {} }; u.use.by ??= {};
+  return u;
+};
+const displayName = (u) => u.s.me?.name || FALLBACK_NAME;
+const level = (u) => (u.plan.until > Date.now() ? u.plan.lvl : 0);
+function usage(u, begin = false) { // окно лимита стартует с первого сообщения и сбрасывается само по истечении
+  const win = WINDOW_H[level(u)] * 3600e3, now = Date.now();
+  if (u.use.s && now >= u.use.s + win) u.use = { s: 0, n: 0, by: {} };
+  if (begin && !u.use.s) u.use.s = now;
+  return u.use;
+}
+const resetIn = (u) => { const use = usage(u); return use.s ? Math.max(0, use.s + WINDOW_H[level(u)] * 3600e3 - Date.now()) : 0; };
+const left = (ms) => {
+  const m = Math.ceil(ms / 60000); if (m < 1) return 'через минуту'; if (m < 60) return `через ${m} мин`;
+  const h = Math.floor(m / 60); return h >= 24 ? `через ${Math.floor(h / 24)} д ${h % 24} ч` : `через ${h} ч${m % 60 ? ' ' + (m % 60) + ' мин' : ''}`;
+};
+function credit(u, n, why, extra = {}) { u.tok += n; u.led.push({ t: Date.now(), n, why, ...extra }); if (u.led.length > 100) u.led.shift(); }
+function spend(u, n, why) { // для будущей генерации фото/видео: списание токенов
+  if (u.tok < n) throw Object.assign(new Error('tokens'), { status: 402, code: 'tokens' });
+  u.tok -= n; u.led.push({ t: Date.now(), n: -n, why }); save();
+}
+
+// Имя берём из Telegram — у пользователя его не спрашиваем.
+function rememberName(u, tgName) {
+  if (u.s.me?.name) return;
+  const n = cleanName(tgName);
+  if (n) { u.s.me = { ...u.s.me, name: n }; u.t = Date.now(); save(); }
+}
+
+// Настройки от клиента: пропускаем только простые значения (строки, числа, булевы)
+function cleanSettings(s) {
+  s = s && typeof s === 'object' ? s : {};
+  const val = (v, n) => (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) ? v : str(v, n));
+  const prim = (o, n = 60) => Object.fromEntries(
+    Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 40)
+      .map(([k, v]) => [k.slice(0, 30), val(v, n)]).filter(([, v]) => v !== ''));
+  const pv = prim(s.pv);
+  if (pv.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(pv.time)) delete pv.time;
+  if (pv.tz) { try { new Intl.DateTimeFormat('ru', { timeZone: pv.tz }); } catch { delete pv.tz; } }
+  let sk = {};
+  try { const j = JSON.stringify(s.sk ?? {}); if (j.length < 10000) sk = JSON.parse(j); } catch {}
+  const me = prim(s.me); me.name = cleanName(s.me?.name);
+  return { model: MODELS[s.model] ? s.model : 'Bunny Fast', tg: prim(s.tg), pv, me, sk };
+}
+
+// ======================= ФОТО / ВИДЕО / ДОКУМЕНТЫ =======================
+const sniff = (b) => {
+  if (!b || b.length < 12) return null;
+  if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
+  if (b.subarray(0, 4).toString('hex') === '89504e47') return 'image/png';
+  if (b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+  return null;
+};
+const img = (buf) => { const mime = sniff(buf); return mime && buf.length < 6e6 ? { buf, mime } : null; };
+const takeImage = (b64) => {
+  if (typeof b64 !== 'string' || b64.length > 8e6) return null;
+  return img(Buffer.from(b64.replace(/^data:[^,]*,/, ''), 'base64'));
+};
+function parseMedia(list) { // media:[{kind:'image',data}, {kind:'video',frames:[...]}]
+  const out = []; let total = 0;
+  for (const m of (Array.isArray(list) ? list : []).slice(0, 4)) {
+    const src = m?.kind === 'video' ? (Array.isArray(m.frames) ? m.frames.slice(0, 6) : []) : [m?.data];
+    const images = src.map(takeImage).filter(Boolean);
+    if (!images.length || (total += images.length) > 10) continue;
+    out.push({ kind: m.kind === 'video' ? 'video' : 'image', images });
+  }
+  return out;
+}
+const userDir = (uid) => { const d = path.join(MEDIA_DIR, String(uid).replace(/\D/g, '')); fs.mkdirSync(d, { recursive: true }); return d; };
+function storeImage(uid, { buf, mime }) {
+  const id = crypto.randomBytes(12).toString('hex') + '.' + mime.split('/')[1];
+  fs.writeFileSync(path.join(userDir(uid), id), buf);
+  return id;
+}
+const dropMedia = (uid, entries) => { for (const e of entries) for (const m of e.m || []) if (m.id) fs.rm(path.join(userDir(uid), m.id), () => {}); };
+
+const DOC_EXT = /^(pdf|docx|txt|md|csv|json|xml|html?|log|ya?ml)$/;
+async function docText(buf, name = '', mime = '') { // PDF, DOCX и текстовые файлы -> текст
+  const ext = name.toLowerCase().split('.').pop();
+  let text;
+  if (mime === 'application/pdf' || ext === 'pdf') text = (await import('pdf-parse/lib/pdf-parse.js')).default(buf).then((d) => d.text);
+  else if (ext === 'docx' || mime.includes('wordprocessingml')) text = (await import('mammoth')).default.extractRawText({ buffer: buf }).then((d) => d.value);
+  else if (DOC_EXT.test(ext) || mime.startsWith('text/')) text = buf.toString('utf8');
+  else throw new Error('unsupported');
+  text = String(await text).replace(/\u0000/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!text) throw new Error('empty');
+  return text.length > 40000 ? text.slice(0, 40000) + '\n[…документ обрезан]' : text;
+}
+async function parseDocs(list) {
+  const out = [];
+  for (const d of (Array.isArray(list) ? list : []).slice(0, 2)) {
+    if (typeof d?.data !== 'string' || d.data.length > 14e6) continue;
+    const name = str(d.name, 80) || 'документ';
+    try { out.push({ name, text: await docText(Buffer.from(d.data.replace(/^data:[^,]*,/, ''), 'base64'), name, str(d.mime, 80)) }); }
+    catch (e) { out.push({ name, error: e.message }); }
+  }
+  return out;
+}
+
+// ======================= ПАМЯТЬ =======================
+const MEM_MAX = 50;
+function memAdd(u, text) {
+  const t = str(text, 160); if (t.length < 3) return false;
+  if (u.mem.some((m) => m.t.toLowerCase() === t.toLowerCase())) return false;
+  u.mem.push({ id: crypto.randomBytes(3).toString('hex'), t, at: Date.now() });
+  if (u.mem.length > MEM_MAX) u.mem.shift();
+  return true;
+}
+// Фоновое извлечение долговечных фактов из сообщения (дешёвой моделью). Ошибки молча игнорируем.
+async function learn(u, text) {
+  if (!flag(u.s.tg.memory) || !text || text.length < 6) return;
+  try {
+    const raw = await llmOnce([
+      { role: 'system', content: 'Ты модуль памяти ассистента. Из сообщения пользователя извлеки ДОЛГОВЕЧНЫЕ факты о нём (имя, город, работа, учёба, интересы, предпочтения, цели, близкие, питомцы, важные планы) и явные просьбы «запомни …». Если просит забыть что-то из известного — верни id в remove. НЕ сохраняй: разовые вопросы, пароли, номера карт и документов, адреса, здоровье, политические и религиозные взгляды, интимное. Факты короткие, в третьем лице, по-русски («Живёт в Казани»). Ответ строго JSON: {"add":["…"],"remove":["id"]}. Если нечего — {"add":[],"remove":[]}.' },
+      { role: 'user', content: JSON.stringify({ known: u.mem.map((m) => ({ id: m.id, t: m.t })), message: text.slice(0, 1500) }) },
+    ]);
+    const o = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] || '{}');
+    let ch = false;
+    for (const t of Array.isArray(o.add) ? o.add.slice(0, 5) : []) ch = memAdd(u, t) || ch;
+    const rm = new Set((Array.isArray(o.remove) ? o.remove : []).map(String));
+    if (rm.size) { const n = u.mem.length; u.mem = u.mem.filter((m) => !rm.has(m.id)); ch = ch || u.mem.length !== n; }
+    if (ch) save();
+  } catch { /* память — не критична */ }
+}
+
+// ======================= ПОИСК В ИНТЕРНЕТЕ (Tavily) =======================
+const SEARCH_ON = Boolean(TAVILY_KEY);
+const TOOLS = [{ type: 'function', function: {
+  name: 'web_search',
+  description: 'Поиск в интернете: свежие новости, курсы, погода, события, цены и любые факты, которые нужно проверить. Не используй для обычной беседы и общих знаний.',
+  parameters: { type: 'object', properties: { query: { type: 'string', description: 'Поисковый запрос' } }, required: ['query'] },
+} }];
+async function webSearch(query) {
+  const r = await fetch('https://api.tavily.com/search', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + TAVILY_KEY },
+    body: JSON.stringify({ query: str(query, 300), max_results: 5 }), signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) throw new Error('search ' + r.status);
+  return ((await r.json()).results || []).slice(0, 5).map((x) => ({ title: str(x.title, 120), url: str(x.url, 300), text: str(x.content, 700) }));
+}
+
+// ======================= «МОЗГ» =======================
+// ---- Автопереключение моделей ----
+// Если провайдер/модель ответили ошибкой, не ответили за FIRST_BYTE_MS или вернули пустоту — сразу берётся следующая из цепочки.
+// Пользователь ничего не замечает. Упавшая модель на время «остывает» и пропускается.
+const health = new Map(); // 'провайдер:модель' -> { fails, until }
+const provDown = new Map(); // провайдер -> until (ключ/баланс/блокировка)
+const ck = (c) => c.p + ':' + c.id;
+const alive = (c) => (health.get(ck(c))?.until || 0) <= Date.now() && (provDown.get(c.p) || 0) <= Date.now();
+const canSee = (c) => !(c.p === 'deepseek' || c.p === 'groq' || /deepseek/i.test(c.id)); // эти модели не читают картинки
+function mark(c, ok, status) {
+  const k = ck(c);
+  if (ok) return void health.delete(k);
+  const h = health.get(k) || { fails: 0, until: 0 }; h.fails++;
+  if ([401, 402, 403].includes(status)) provDown.set(c.p, Date.now() + 5 * 60e3);   // ключ/баланс
+  if (status === 404) h.until = Date.now() + 10 * 60e3;                              // нет такой модели
+  else if (status === 429) h.until = Date.now() + 45e3;                              // лимит провайдера
+  else if (h.fails >= 2 && status !== 400) h.until = Date.now() + 60e3;              // 5xx / таймауты подряд
+  health.set(k, h);
+  console.error(`LLM ✗ ${k} status=${status ?? 'net'}`);
+}
+let lastAlert = 0;
+function alertAdmin(text) { // не чаще раза в 10 минут
+  if (!ADMIN_ID || Date.now() - lastAlert < 600e3) return; lastAlert = Date.now();
+  bot.api.sendMessage(ADMIN_ID, '⚠️ ' + text).catch(() => {});
+}
+
+async function llmStream({ c, messages, tools }, onChunk, signal) {
+  const P = PROVIDERS[c.p], ac = new AbortController(); let timedOut = false, timer;
+  const arm = (ms) => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ac.abort(); }, ms); };
+  const onAbort = () => ac.abort(); signal?.addEventListener('abort', onAbort, { once: true });
+  const calls = []; let text = '', buf = '';
+  try {
+    arm(num(FIRST_BYTE_MS, 30000));
+    const r = await fetch(P.url, {
+      method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + P.key, ...P.headers },
+      body: JSON.stringify({ model: c.id, stream: true, messages, ...(tools && { tools }) }),
+    });
+    if (!r.ok) { console.error('LLM', ck(c), r.status, (await r.text().catch(() => '')).slice(0, 200)); throw Object.assign(new Error('llm'), { status: r.status }); }
+    const dec = new TextDecoder();
+    try {
+      for await (const ch of r.body) {
+        arm(num(IDLE_MS, 45000));
+        buf += dec.decode(ch, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!l.startsWith('data:') || l.includes('[DONE]')) continue;
+          let d; try { d = JSON.parse(l.slice(5)).choices?.[0]?.delta; } catch { continue; }
+          if (!d) continue;
+          if (d.content) { text += d.content; onChunk(d.content); }
+          for (const tc of d.tool_calls || []) {
+            const k = (calls[tc.index ?? 0] ??= { id: '', name: '', args: '' });
+            if (tc.id) k.id = tc.id;
+            if (tc.function?.name) k.name += tc.function.name;
+            if (tc.function?.arguments) k.args += tc.function.arguments;
+          }
+        }
+      }
+    } catch (e) { if (!text && !calls.length && !signal?.aborted) throw e; } // оборвалось посреди ответа — отдаём, что успели
+    if (!text && !calls.filter(Boolean).length && !signal?.aborted) throw Object.assign(new Error('empty'), { status: 502 });
+    return { text, calls: calls.filter(Boolean) };
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw Object.assign(new Error(timedOut ? 'timeout' : e.message), { status: timedOut ? 504 : e.status });
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
+}
+
+// Пробует модели цепочки по очереди. vision: только те, что понимают картинки.
+async function callLLM({ chain, messages, tools, vision }, onChunk, signal) {
+  let list = vision ? chain.filter(canSee) : chain;
+  if (!list.length) list = chain;
+  const ok = list.filter(alive), order = ok.length ? [...ok, ...list.filter((c) => !ok.includes(c))] : list; // «остывшие» — в самом конце
+  for (const c of order) {
+    if (signal?.aborted) return { text: '', calls: [], used: c };
+    try { const r = await llmStream({ c, messages, tools }, onChunk, signal); mark(c, true); return { ...r, used: c }; }
+    catch (e) { if (signal?.aborted) return { text: '', calls: [], used: c }; mark(c, false, e.status); }
+  }
+  alertAdmin('Все модели в цепочке не ответили. Проверьте ключи и баланс провайдеров (смотрите логи Railway).');
+  throw Object.assign(new Error('all models failed'), { status: 502 });
+}
+// Короткий не-стриминговый запрос (память) через цепочку Bunny Fast
+async function llmOnce(messages) {
+  for (const c of MODELS['Bunny Fast'].chain.filter(alive).slice(0, 3)) {
+    try {
+      const P = PROVIDERS[c.p];
+      const r = await fetch(P.url, { method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + P.key, ...P.headers },
+        body: JSON.stringify({ model: c.id, max_tokens: 250, temperature: 0, messages }) });
+      if (!r.ok) { mark(c, false, r.status); continue; }
+      const t = (await r.json()).choices?.[0]?.message?.content; if (t) return t;
+    } catch { mark(c, false); }
+  }
+  return '';
+}
+
+const busy = new Set();
+// opts: text, media, docs, silent (служебный запрос: без истории и лимитов), ephemeral (inline: без истории), tgName, onStatus
+async function ask(uid, { text = '', media = [], docs = [], silent = false, ephemeral = false, tgName, onStatus } = {}, onChunk = () => {}, signal) {
+  uid = String(uid);
+  if (busy.has(uid)) throw Object.assign(new Error('busy'), { status: 429 });
+  busy.add(uid);
+  try {
+    const u = U(uid);
+    rememberName(u, tgName);
+    const s = u.s, pv = s.pv || {}, name = s.me?.name, lvl = level(u), use = usage(u, !silent);
+    if (!silent && use.n >= LIMITS[lvl]) throw Object.assign(new Error('limit'), { status: 402, code: 'limit' });
+    let mname = MODELS[s.model] && MODELS[s.model].lvl <= lvl ? s.model : 'Bunny Fast';
+    if (SUBLIMITS[mname] && (use.by[mname] || 0) >= SUBLIMITS[mname]) mname = 'Claude Opus 5.5'; // отдельный лимит модели исчерпан
+    const m = MODELS[mname];
+    const hasVideo = media.some((x) => x.kind === 'video');
+    const canSearch = SEARCH_ON && !silent && flag(s.tg.search);
+
+    const docBlock = docs.map((d) => d.error
+      ? `[Файл «${d.name}» не удалось прочитать${d.error === 'empty' ? ' (в нём нет текста — возможно, это скан)' : ''}]`
+      : `Документ «${d.name}»:\n"""\n${d.text}\n"""`).join('\n\n');
+    const userText = text || (docs.length ? 'Кратко перескажи документ и выдели главное.' : hasVideo ? 'Посмотри это видео.' : media.length ? 'Посмотри на это фото.' : '');
+    const full = (docBlock ? docBlock + '\n\n' : '') + userText + (hasVideo ? ' (Приложены кадры из видео по порядку.)' : '');
+
+    const goodDocs = docs.filter((d) => !d.error);
+    const keepDoc = !docs.length && u.doc && Date.now() - u.doc.at < DAY ? u.doc : null; // документ из прошлого сообщения
+    const sys = [
+      'Ты Bunny 🐰 — дружелюбный ИИ-ассистент в Telegram. Отвечай по делу, тепло и без лишней воды.',
+      `Сегодня ${new Date().toLocaleDateString('ru-RU', { dateStyle: 'long', timeZone: pv.tz || undefined })}.`,
+      name ? `Пользователя зовут ${name}. Используй имя изредка и естественно.`
+        : 'Имя пользователя неизвестно. Никогда не спрашивай имя и не выдумывай его — обращайся тепло и нейтрально, без имени.',
+      'Если приложены фото или кадры из видео — опиши и разбери то, что видно. Кадры видео идут по порядку.',
+      'Пиши простым текстом без Markdown-заголовков; для списков используй «—».',
+      canSearch && 'Для свежих или проверяемых фактов вызывай web_search. Опираясь на результаты, ссылайся на источники номерами [1], [2].',
+      pv.style && `Стиль общения: ${pv.style}.`, pv.lang && `Язык ответов: ${pv.lang}.`,
+      pv.trait && `Черты характера: ${pv.trait}.`, pv.emoji && `Любимый эмодзи: ${pv.emoji}.`,
+      flag(s.tg.memory) && u.mem.length && `Что ты знаешь о пользователе (учитывай естественно, не перечисляй без просьбы):\n${u.mem.map((x) => '— ' + x.t).join('\n')}`,
+      keepDoc && `Ранее пользователь загрузил документ «${keepDoc.name}», он может задавать вопросы по нему:\n"""\n${keepDoc.text}\n"""`,
+    ].filter(Boolean).join('\n');
+
+    const content = media.length
+      ? [{ type: 'text', text: full },
+         ...media.flatMap((x) => x.images.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.buf.toString('base64')}`, detail: x.kind === 'video' ? 'low' : 'auto' } })))]
+      : full;
+    const past = u.h.slice(-20).map((x) => ({
+      role: x.r === 'u' ? 'user' : 'assistant',
+      content: (x.m?.length ? `[${x.m.map((y) => (y.k === 'video' ? 'видео' : y.k === 'doc' ? 'документ' : 'фото')).join(', ')}] ` : '') + x.t,
+    }));
+    const messages = [{ role: 'system', content: sys }, ...past, { role: 'user', content }];
+
+    let acc = '', sources = [];
+    const put = (d) => { acc += d; onChunk(d); };
+    const vision = media.length > 0;
+    let res = await callLLM({ chain: m.chain, messages, tools: canSearch ? TOOLS : undefined, vision }, put, signal);
+    if (res.calls.length && canSearch) { // один раунд поиска
+      const call = res.calls[0];
+      let query = ''; try { query = JSON.parse(call.args || '{}').query || ''; } catch {}
+      onStatus?.('🔎 Ищу в интернете…');
+      try { sources = await webSearch(query || text); } catch (e) { console.error('search:', e.message); }
+      messages.push(
+        { role: 'assistant', content: res.text || null, tool_calls: [{ id: call.id, type: 'function', function: { name: 'web_search', arguments: call.args || '{}' } }] },
+        { role: 'tool', tool_call_id: call.id, content: sources.length ? JSON.stringify(sources.map((x, i) => ({ n: i + 1, ...x }))) : 'Поиск недоступен, ответь по своим знаниям и скажи об этом.' });
+      res = await callLLM({ chain: [res.used, ...m.chain.filter((x) => x !== res.used)], messages, vision }, put, signal);
+    }
+    if (sources.length && acc) put('\n\nИсточники:\n' + sources.map((x, i) => `${i + 1}. ${x.title} — ${x.url}`).join('\n'));
+    if (!acc) { if (signal?.aborted) return ''; throw Object.assign(new Error('empty'), { status: 502 }); }
+
+    // В историю пишем только после успеха — без «висящих» сообщений
+    if (!silent && !ephemeral) {
+      const ids = media.map((x) => ({ id: storeImage(uid, x.images[0]), k: x.kind }));
+      for (const d of docs) ids.push({ k: 'doc', n: d.name });
+      u.h.push({ r: 'u', t: text, at: Date.now(), ...(ids.length && { m: ids }) });
+      u.h.push({ r: 'a', t: acc, at: Date.now() });
+      if (u.h.length > 400) dropMedia(uid, u.h.splice(0, u.h.length - 400));
+      if (goodDocs.length) u.doc = { name: goodDocs[0].name, text: goodDocs[0].text, at: Date.now() };
+    } else if (silent) u.h.push({ r: 'a', t: acc, at: Date.now() });
+    if (!silent) { use.n++; use.by[mname] = (use.by[mname] || 0) + 1; }
+    save();
+    if (!silent) learn(u, text);
+    return acc;
+  } finally { busy.delete(uid); }
+}
+
+function searchHistory(u, q) {
+  q = str(q, 100).toLowerCase(); if (q.length < 2) return [];
+  const out = [];
+  for (let i = u.h.length - 1; i >= 0 && out.length < 20; i--) {
+    const m = u.h[i], k = (m.t || '').toLowerCase().indexOf(q);
+    if (k < 0) continue;
+    const a = Math.max(0, k - 40);
+    out.push({ i, r: m.r, at: m.at || 0, snip: (a ? '…' : '') + m.t.slice(a, k + q.length + 90) + (k + q.length + 90 < m.t.length ? '…' : '') });
+  }
+  return out;
+}
+
+// ======================= ПРОВЕРКА ПОДПИСИ TELEGRAM =======================
+function auth(req, res, next) {
+  try {
+    const p = new URLSearchParams(req.get('X-Init-Data') || '');
+    const hash = p.get('hash') || '';
+    p.delete('hash');
+    const check = [...p.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n');
+    const key = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
+    const calc = crypto.createHmac('sha256', key).update(check).digest('hex');
+    const ok = hash.length === calc.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(calc));
+    if (!ok || Date.now() / 1000 - Number(p.get('auth_date')) > 86400) throw 0;
+    const user = JSON.parse(p.get('user'));
+    req.uid = user.id; req.tgName = user.first_name;
+    next();
+  } catch { res.sendStatus(401); }
+}
+
+// ======================= API МИНИ-АППА =======================
+let BOT_USER = BOT_USERNAME || '';
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '30mb' }));
+const PUB = path.join(__dir, 'public');
+app.use(express.static(PUB, { index: false, maxAge: '1h' }));
+app.get('/health', (q, r) => r.send('ok'));
+app.get('/', (q, r) => {
+  let html;
+  try { html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8'); }
+  catch { return r.status(500).send('Положите index.html в папку public/'); }
+  r.type('html').send(html.replace(/<head[^>]*>/i, (h) => `${h}<script>window.BUNNY_API=location.origin;window.BUNNY_LOGO='/bunny.svg'</script>`));
+});
+
+app.get('/api/me', auth, (q, r) => {
+  const u = U(q.uid); rememberName(u, q.tgName);
+  const lvl = level(u), use = usage(u);
+  r.json({
+    name: displayName(u), tok: u.tok, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
+    used: use.n, lim: LIMITS[lvl], reset: resetIn(u), win: WINDOW_H[lvl], mem: u.mem.length, search: SEARCH_ON,
+    ref: { link: BOT_USER ? `https://t.me/${BOT_USER}?start=ref_${q.uid}` : '', n: u.refs || 0, earned: u.refEarned || 0, bonus: REF_BONUS },
+  });
+});
+app.get('/api/settings', auth, (q, r) => { const u = U(q.uid); rememberName(u, q.tgName); r.json({ t: u.t, s: u.s, name: displayName(u) }); });
+app.put('/api/settings', auth, (q, r) => {
+  const u = U(q.uid), t = Number(q.body?.t);
+  if (t > u.t) { u.t = t; u.s = cleanSettings(q.body.s); rememberName(u, q.tgName); save(); }
+  r.sendStatus(204);
+});
+app.get('/api/history', auth, (q, r) => r.json(U(q.uid).h.slice(-50)));
+app.get('/api/history/search', auth, (q, r) => r.json(searchHistory(U(q.uid), q.query.q)));
+app.post('/api/history/clear', auth, (q, r) => { const u = U(q.uid); dropMedia(q.uid, u.h); u.h = []; u.doc = null; save(); r.sendStatus(204); });
+app.get('/api/media/:id', auth, (q, r) => {
+  if (!/^[a-f0-9]{24}\.(jpeg|png|webp)$/.test(q.params.id)) return r.sendStatus(404);
+  r.sendFile(path.join(userDir(q.uid), q.params.id), (e) => e && !r.headersSent && r.sendStatus(404));
+});
+
+// Память
+app.get('/api/memory', auth, (q, r) => { const u = U(q.uid); r.json({ on: flag(u.s.tg.memory), items: u.mem.map((m) => ({ id: m.id, t: m.t })) }); });
+app.post('/api/memory', auth, (q, r) => { const u = U(q.uid); const ok = memAdd(u, q.body?.t); save(); r.sendStatus(ok ? 204 : 400); });
+app.delete('/api/memory', auth, (q, r) => { U(q.uid).mem = []; save(); r.sendStatus(204); });
+app.delete('/api/memory/:id', auth, (q, r) => { const u = U(q.uid); u.mem = u.mem.filter((m) => m.id !== q.params.id); save(); r.sendStatus(204); });
+
+// Чат: text, media (фото/кадры видео), docs (PDF/DOCX/текст в base64)
+app.post('/api/chat', auth, async (q, r) => {
+  const text = str(q.body?.text, 8000), media = parseMedia(q.body?.media), docs = await parseDocs(q.body?.docs);
+  if (!text && !media.length && !docs.length) return r.sendStatus(400);
+  const ac = new AbortController();
+  r.on('close', () => !r.writableEnded && ac.abort()); // клиент закрыл — не тратим токены
+  r.type('text/plain; charset=utf-8').set('X-Accel-Buffering', 'no');
+  try { await ask(q.uid, { text, media, docs, tgName: q.tgName }, (c) => r.write(c), ac.signal); r.end(); }
+  catch (e) { r.headersSent ? r.end() : r.sendStatus(e.status || 500); }
+});
+
+// Оплата: только Telegram Stars (XTR). Цены берутся с сервера, клиенту не доверяем.
+app.post('/api/pay/invoice', auth, async (q, r) => {
+  const b = q.body || {}; let title, description, stars, payload, sub = false;
+  if (b.kind === 'pack') {
+    const p = PACKS[Number(b.i)]; if (!p) return r.sendStatus(400);
+    title = `${fmt(p.tok)} токенов Bunny`; description = 'Токены для создания фото и видео в Bunny'; stars = p.stars; payload = `pk:${Number(b.i)}:${q.uid}`;
+  } else if (b.kind === 'plan') {
+    const pl = PLANS[Number(b.tier)], o = pl?.opts[Number(b.pl)]; if (!o) return r.sendStatus(400);
+    title = `${pl.name} · ${PERIOD[o.m]}`; stars = o.stars; payload = `pl:${Number(b.tier)}:${Number(b.pl)}:${q.uid}`; sub = o.m === 1;
+    description = `${pl.name}: повышенные лимиты, все модели уровня и ${fmt(pl.monthlyTok * o.m)} токенов${sub ? '. Продлевается каждый месяц, отмена в любой момент' : ''}`;
+  } else return r.sendStatus(400);
+  try {
+    const link = await tg('createInvoiceLink', { title, description, payload, currency: 'XTR', prices: [{ label: title, amount: stars }], ...(sub && { subscription_period: 2592000 }) });
+    r.json({ link });
+  } catch (e) { console.error('invoice:', e.message); r.sendStatus(502); }
+});
+
+// Прокси CoinGecko для вкладки «Рынок» (кэш + устаревшие данные при сбое)
+const CG = 'https://api.coingecko.com/api/v3';
+const CG_PATHS = [/^\/coins\/markets$/, /^\/coins\/[a-z0-9-]{1,60}$/, /^\/coins\/[a-z0-9-]{1,60}\/(ohlc|market_chart)$/];
+const cgCache = new Map();
+app.get('/api/cg/*', auth, async (q, r) => {
+  const p = '/' + q.params[0];
+  if (!CG_PATHS.some((re) => re.test(p))) return r.sendStatus(404);
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(q.query)) if (typeof v === 'string' && /^[\w.,:-]{1,400}$/.test(v)) qs.set(k, v);
+  const url = `${CG}${p}?${qs}`, hit = cgCache.get(url), ttl = p === '/coins/markets' ? 45e3 : 300e3;
+  if (hit && Date.now() - hit.t < ttl) return r.type('json').send(hit.body);
+  try {
+    const u = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'bunny-app', ...(CG_KEY && { 'x-cg-demo-api-key': CG_KEY }) }, signal: AbortSignal.timeout(10000) });
+    if (!u.ok) throw new Error('cg ' + u.status);
+    const body = await u.text();
+    if (cgCache.size > 300) cgCache.delete(cgCache.keys().next().value);
+    cgCache.set(url, { t: Date.now(), body });
+    r.type('json').send(body);
+  } catch (e) { console.error('CoinGecko:', e.message); hit ? r.type('json').send(hit.body) : r.sendStatus(502); }
+});
+app.use((e, q, r, n) => r.sendStatus(e.status || 500)); // напр. 413 — слишком большой файл
+
+// ======================= БОТ =======================
+const bot = new Bot(BOT_TOKEN);
+bot.catch((e) => console.error('bot:', e.error?.message || e));
+const noPrev = { link_preview_options: { is_disabled: true } };
+const webKb = (text = 'Открыть Bunny 🐰') => (WEBAPP.startsWith('https://') ? new InlineKeyboard().webApp(text, WEBAPP) : undefined);
+const chunks = (t, n = 4000) => {
+  const out = [];
+  while (t.length > n) { let i = t.lastIndexOf('\n', n); if (i < n / 2) i = n; out.push(t.slice(0, i)); t = t.slice(i).trimStart(); }
+  return [...out, t];
+};
+const planLine = (u) => { const l = level(u); return l ? `${PLANS[l - 1].name} до ${dateRu(u.plan.until)}` : 'Бесплатный тариф'; };
+const LIMIT_TEXT = (u) => {
+  const l = level(u), w = WINDOW_H[l];
+  return `Лимит сообщений исчерпан (${LIMITS[l]} за ${w === 24 ? 'сутки' : w === 48 ? '2 дня' : w + ' ч'}). Обновится ${left(resetIn(u))}.${l < 2 ? ` Или оформите Bunny ${l ? 'Pro Max' : 'Pro'} — лимиты и модели выше.` : ''}`;
+};
+
+// Пользователь нажал «стоп» на плашке генерации (Bot API 10.3+: update.stopped_message_generation)
+const live = new Map(); // `${chat}:${draft_id}` -> AbortController
+bot.use(async (c, next) => {
+  const st = c.update.stopped_message_generation;
+  if (!st) return next();
+  live.get(`${st.chat.id}:${st.draft_id}`)?.abort();
+});
+
+// ---- Оплата Stars ----
+const priceOf = (payload, uid) => {
+  const a = String(payload).split(':');
+  if (a[0] === 'pk' && a[2] === String(uid)) { const p = PACKS[+a[1]]; return p && { kind: 'pk', stars: p.stars, p }; }
+  if (a[0] === 'pl' && a[3] === String(uid)) { const pl = PLANS[+a[1]], o = pl?.opts[+a[2]]; return o && { kind: 'pl', stars: o.stars, pl, o }; }
+  return null;
+};
+bot.on('pre_checkout_query', (c) => {
+  const q = c.preCheckoutQuery, x = priceOf(q.invoice_payload, q.from.id);
+  const ok = Boolean(x) && q.currency === 'XTR' && q.total_amount === x.stars;
+  return tg('answerPreCheckoutQuery', { pre_checkout_query_id: q.id, ok, ...(!ok && { error_message: 'Счёт недействителен, откройте оплату заново' }) });
+});
+bot.on('message:successful_payment', async (c) => {
+  const sp = c.msg.successful_payment, x = priceOf(sp.invoice_payload, c.from.id);
+  if (!x || sp.currency !== 'XTR') return console.error('payment mismatch', sp.invoice_payload);
+  const u = U(c.from.id), ch = sp.telegram_payment_charge_id;
+  if (u.pay.includes(ch)) return; // повторная доставка
+  u.pay.push(ch); if (u.pay.length > 300) u.pay.shift();
+  let msg;
+  if (x.kind === 'pk') {
+    credit(u, x.p.tok, 'pack', { ch, stars: sp.total_amount, tok: x.p.tok });
+    msg = `Оплата прошла ⭐ Зачислено ${fmt(x.p.tok)} токенов. Баланс: ${fmt(u.tok)}.`;
+  } else {
+    const days = x.o.m === 12 ? 365 : x.o.m * 30;
+    const until = sp.subscription_expiration_date ? sp.subscription_expiration_date * 1000
+      : Math.max(Date.now(), level(u) === x.pl.lvl ? u.plan.until : 0) + days * DAY;
+    u.plan = { lvl: x.pl.lvl, until, sub: Boolean(sp.is_recurring) };
+    credit(u, x.pl.monthlyTok * x.o.m, 'plan', { ch, stars: sp.total_amount, tok: x.pl.monthlyTok * x.o.m, plan: true });
+    msg = `${x.pl.name} активен до ${dateRu(until)} 🐰 Бонус: ${fmt(x.pl.monthlyTok * x.o.m)} токенов (баланс ${fmt(u.tok)}).`;
+  }
+  save();
+  await c.reply(msg, { reply_markup: webKb() });
+});
+bot.command('paysupport', (c) => c.reply(SUPPORT_CONTACT ? `Вопросы по оплате: ${SUPPORT_CONTACT}. Укажите дату платежа.` : 'Вопросы по оплате: напишите администратору бота.'));
+bot.command('refund', async (c) => { // только админ: /refund <user_id> <charge_id>
+  if (!ADMIN_ID || String(c.from.id) !== String(ADMIN_ID)) return;
+  const [uid, ch] = String(c.match).trim().split(/\s+/);
+  if (!uid || !ch) return c.reply('Формат: /refund <user_id> <charge_id>');
+  try {
+    await tg('refundStarPayment', { user_id: Number(uid), telegram_payment_charge_id: ch });
+    const u = U(uid), e = u.led.find((x) => x.ch === ch);
+    if (e?.tok) u.tok = Math.max(0, u.tok - e.tok);
+    if (e?.plan) u.plan = { lvl: 0, until: 0 };
+    save(); c.reply('Возврат выполнен');
+  } catch (e) { c.reply('Ошибка: ' + e.message); }
+});
+
+// ---- Команды ----
+bot.command('start', (c) => {
+  const k = String(c.from.id), u = U(k);
+  rememberName(u, c.from.first_name);
+  const m = /^ref_(\d{3,15})$/.exec(String(c.match || ''));
+  if (m && m[1] !== k && db[m[1]] && !u.refd && Date.now() - u.c < 3600e3 && !u.h.length) { // награда за нового пользователя
+    u.refd = true; u.ref = m[1]; credit(u, REF_BONUS, 'ref');
+    const r = U(m[1]); credit(r, REF_BONUS, 'ref'); r.refs = (r.refs || 0) + 1; r.refEarned = (r.refEarned || 0) + REF_BONUS;
+    bot.api.sendMessage(m[1], `По вашей ссылке пришёл новый друг 🐰 +${REF_BONUS} токенов!`).catch(() => {});
+    save();
+  }
+  return c.reply('Привет! Я Bunny 🐰 Пишите, присылайте фото, видео, PDF и документы — отвечу. Умею искать в интернете, помнить важное о вас и работать в любом чате через @' + (BOT_USER || 'имя_бота') + '.', { reply_markup: webKb() });
+});
+// Выбор модели прямо в боте (синхронно с мини-аппом)
+const modelKb = (u) => {
+  const l = level(u), kb = new InlineKeyboard();
+  Object.entries(MODELS).forEach(([n, m], i) => kb.text(`${n === u.s.model ? '✅ ' : m.lvl > l ? '🔒 ' : ''}${n}`, 'm:' + i).row());
+  return kb;
+};
+bot.command('model', (c) => { const u = U(c.from.id); return c.reply(`Текущая модель: ${u.s.model}\nВыберите (🔒 — нужен Pro/Pro Max):`, { reply_markup: modelKb(u) }); });
+bot.callbackQuery(/^m:(\d+)$/, async (c) => {
+  const n = Object.keys(MODELS)[Number(c.match[1])], u = U(c.from.id);
+  if (!n) return c.answerCallbackQuery();
+  if (MODELS[n].lvl > level(u)) return c.answerCallbackQuery({ text: `Нужен ${PLANS[MODELS[n].lvl - 1].name} 🔒`, show_alert: true });
+  u.s.model = n; u.t = Date.now(); save();
+  await c.answerCallbackQuery({ text: 'Модель: ' + n });
+  await c.editMessageText(`Текущая модель: ${n}\nВыберите (🔒 — нужен Pro/Pro Max):`, { reply_markup: modelKb(u) }).catch(() => {});
+});
+bot.command('stats', (c) => { // только админ
+  if (!ADMIN_ID || String(c.from.id) !== String(ADMIN_ID)) return;
+  const us = Object.values(db), now = Date.now();
+  const down = [...health.entries()].filter(([, h]) => h.until > now).map(([k]) => k);
+  return c.reply(`Пользователей: ${us.length}\nPro/Max: ${us.filter((u) => u.plan?.until > now).length}\nСообщений в окнах: ${us.reduce((a, u) => a + (u.use?.n || 0), 0)}\nМодели на паузе: ${down.join(', ') || 'нет'}\nПровайдеры на паузе: ${[...provDown].filter(([, t]) => t > now).map(([p]) => p).join(', ') || 'нет'}`);
+});
+bot.command('new', (c) => { const u = U(c.from.id); dropMedia(c.from.id, u.h); u.h = []; u.doc = null; save(); return c.reply('Начали с чистого листа 🐰'); });
+bot.command('balance', (c) => {
+  const u = U(c.from.id), l = level(u), use = usage(u);
+  return c.reply(`Тариф: ${planLine(u)}\nСообщений: ${use.n} из ${LIMITS[l]}${use.s ? ' · обновится ' + left(resetIn(u)) : ''}\nТокены: ${fmt(u.tok)}`, { reply_markup: webKb('Пополнить / Pro') });
+});
+bot.command('memory', (c) => {
+  const u = U(c.from.id);
+  return c.reply(u.mem.length ? 'Что я помню о вас:\n' + u.mem.map((m) => '— ' + m.t).join('\n') + '\n\nУдалить всё: /forget. Управлять можно в приложении.' : 'Пока ничего не запомнил. Расскажите о себе или напишите «запомни …».');
+});
+bot.command('forget', (c) => { U(c.from.id).mem = []; save(); return c.reply('Всё забыл 🐰'); });
+bot.command('search', (c) => {
+  const q = String(c.match || '').trim();
+  if (q.length < 2) return c.reply('Напишите, что искать: /search слово');
+  const res = searchHistory(U(c.from.id), q).slice(0, 8);
+  return c.reply(res.length ? 'Нашёл в истории:\n\n' + res.map((x) => `${x.r === 'u' ? 'Вы' : 'Bunny'}${x.at ? ' · ' + dateRu(x.at) : ''}: ${x.snip}`).join('\n\n') : 'В истории ничего не нашлось.', noPrev);
+});
+bot.command(['invite', 'ref'], (c) => {
+  const u = U(c.from.id);
+  return c.reply(`Приглашайте друзей — вы оба получите по ${REF_BONUS} токенов.\nВаша ссылка: https://t.me/${BOT_USER}?start=ref_${c.from.id}\nПриглашено: ${u.refs || 0}`, noPrev);
+});
+
+// ---- Файлы из Telegram ----
+async function tgFile(api, fileId, max = 20 * 1024 * 1024) {
+  const f = await api.getFile(fileId);
+  if (!f.file_path || (f.file_size || 0) > max) return null;
+  const r = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${f.file_path}`);
+  return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+}
+async function videoFrames(buf, dur = 4, n = 4) { // кадры через ffmpeg (если установлен)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bunny-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'in.mp4'), buf);
+    await new Promise((res, rej) => execFile('ffmpeg', ['-v', 'error', '-i', path.join(dir, 'in.mp4'),
+      '-vf', `fps=${(n / Math.max(dur, 1)).toFixed(4)},scale='min(768,iw)':-2`, '-frames:v', String(n), path.join(dir, 'f%d.jpg')],
+      { timeout: 30000 }, (e) => (e ? rej(e) : res())));
+    return fs.readdirSync(dir).filter((f) => f.startsWith('f')).sort().map((f) => img(fs.readFileSync(path.join(dir, f)))).filter(Boolean);
+  } catch { return []; } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
+}
+async function attachFromMsg(c) { // -> {media, docs, unsupported}
+  const m = c.msg, out = { media: [], docs: [] };
+  try {
+    if (m.photo) { const i = img(await tgFile(c.api, m.photo.at(-1).file_id)); if (i) out.media.push({ kind: 'image', images: [i] }); }
+    else if (m.document) {
+      const d = m.document, mime = d.mime_type || '', name = d.file_name || 'документ';
+      if (mime.startsWith('image/')) { const i = img(await tgFile(c.api, d.file_id)); if (i) out.media.push({ kind: 'image', images: [i] }); }
+      else if (mime === 'application/pdf' || mime.startsWith('text/') || mime.includes('wordprocessingml') || DOC_EXT.test(name.toLowerCase().split('.').pop())) {
+        const b = await tgFile(c.api, d.file_id);
+        if (!b) out.docs.push({ name, error: 'toolarge' });
+        else { try { out.docs.push({ name, text: await docText(b, name, mime) }); } catch (e) { out.docs.push({ name, error: e.message }); } }
+      } else out.unsupported = true;
+    } else if (m.video || m.video_note || m.animation) {
+      const v = m.video || m.video_note || m.animation;
+      let images = [];
+      const b = await tgFile(c.api, v.file_id);
+      if (b) images = await videoFrames(b, v.duration);
+      if (!images.length && v.thumbnail) { const t = img(await tgFile(c.api, v.thumbnail.file_id)); if (t) images = [t]; }
+      if (images.length) out.media.push({ kind: 'video', images });
+    }
+  } catch (e) { console.error('media:', e.message); }
+  return out;
+}
+
+// ---- «Думаю» + стриминг, как у Mira ----
+// Нативные черновики Telegram (Bot API 10.3+): пустой черновик = плашка «Думаю» с таймером и кнопкой «стоп»,
+// дальше текст проявляется по мере генерации. Запасной вариант (группы, старые клиенты): правка сообщения.
+const newDraftId = () => 1 + Math.floor(Math.random() * 2147483646);
+const fmtSec = (n) => (n < 60 ? n + 'с' : Math.floor(n / 60) + 'м ' + String(n % 60).padStart(2, '0') + 'с');
+
+bot.on(['message:text', 'message:photo', 'message:video', 'message:video_note', 'message:animation', 'message:document'], async (c) => {
+  const chat = c.chat.id, t0 = Date.now();
+  const text = c.msg.text ?? c.msg.caption ?? '';
+  const hasFile = c.msg.photo || c.msg.video || c.msg.video_note || c.msg.animation || c.msg.document;
+  const { media, docs, unsupported } = hasFile ? await attachFromMsg(c) : { media: [], docs: [] };
+  if (unsupported && !text) return c.reply('Я читаю фото, видео, PDF, DOCX и текстовые файлы 🐰');
+  if (!text && !media.length && !docs.length) return c.reply('Не удалось прочитать файл. Попробуйте другой или пришлите текстом.');
+
+  const did = newDraftId(), key = `${chat}:${did}`, ac = new AbortController();
+  live.set(key, ac);
+  const thread = c.msg.message_thread_id ? { message_thread_id: c.msg.message_thread_id } : {};
+  const typing = () => c.replyWithChatAction('typing').catch(() => {}); // «печатает…» под именем бота
+  typing();
+
+  let cool = 0;
+  const draft = async (txt) => {
+    if (Date.now() < cool) return;
+    try { await tg('sendMessageDraft', { chat_id: chat, draft_id: did, text: txt, can_stop: true, keep_on_stop: true, ...thread }); }
+    catch (e) { if (e.retry) cool = Date.now() + e.retry * 1000 + 200; else throw e; }
+  };
+  let mode = 'draft', msg = null, last = '';
+  if (c.chat.type === 'private') { try { await draft(''); } catch { mode = 'edit'; } } else mode = 'edit';
+  if (mode === 'edit') msg = await c.reply('🐰 Думаю\n0с');
+  const edit = async (txt) => { if (txt && txt !== last) { last = txt; await c.api.editMessageText(chat, msg.message_id, txt).catch(() => {}); } };
+
+  let acc = '', sent = '', started = false, tick = 0, lastPing = Date.now(), lastEdit = 0, running = false, status = '', sentStatus = '';
+  const timers = [
+    setInterval(typing, 4000),
+    setInterval(async () => {
+      if (running) return; running = true;
+      try {
+        if (mode === 'draft') {
+          if (started) { const v = acc.slice(-4000); if (v !== sent) { sent = v; await draft(v); } }
+          else if (status && status !== sentStatus) { sentStatus = status; await draft(status); }
+          else if (Date.now() - lastPing > 9000) { lastPing = Date.now(); await draft(status || ''); } // черновик живёт ~30 с
+        } else if (Date.now() - lastEdit > 1100) {
+          lastEdit = Date.now();
+          await edit(started ? acc.slice(-4000) + ' ▍' : status || `🐰 Думаю${'.'.repeat(++tick % 4)}\n${fmtSec(Math.floor((Date.now() - t0) / 1000))}`);
+        }
+      } catch { /* сеть/лимиты — следующий тик */ }
+      running = false;
+    }, 700),
+  ];
+
+  let out = '', err = null;
+  try { out = await ask(c.from.id, { text, media, docs, tgName: c.from.first_name, onStatus: (s) => { status = s; } }, (d) => { started = true; acc += d; }, ac.signal); }
+  catch (e) { err = e; }
+  timers.forEach(clearInterval); live.delete(key);
+
+  const stopped = ac.signal.aborted;
+  const body = err
+    ? (stopped ? '' : err.status === 402 ? LIMIT_TEXT(U(c.from.id)) : err.status === 429 ? 'Я ещё отвечаю на предыдущее сообщение, секунду 🐰' : 'Не получилось ответить, попробуйте ещё раз.')
+    : (out || acc || (stopped ? '' : '…'));
+  const extra = err?.status === 402 ? { ...noPrev, reply_markup: webKb('Оформить Pro') } : noPrev;
+  const parts = body ? chunks(body) : [];
+  if (mode === 'draft') { for (const p of parts) await c.reply(p, extra).catch((e) => console.error('reply:', e.message)); }
+  else if (parts.length) { await edit(parts[0]); for (const p of parts.slice(1)) await c.reply(p, noPrev); }
+  else await edit('Остановлено.');
+});
+
+// ---- @бот в любом чате (inline-режим) ----
+// BotFather: /setinline (включить) и /setinlinefeedback -> Enabled (100%), иначе ответ не подставится.
+bot.on('inline_query', (c) => {
+  const q = c.inlineQuery.query.trim();
+  const kb = { inline_keyboard: [[{ text: '🐰 Bunny', url: `https://t.me/${BOT_USER}` }]] };
+  const hint = { type: 'article', id: 'hint', title: 'Спросите Bunny 🐰', description: 'Напишите вопрос после имени бота', input_message_content: { message_text: '🐰 Напишите вопрос после имени бота' } };
+  const ask1 = { type: 'article', id: 'q:' + crypto.randomBytes(6).toString('hex'), title: 'Спросить Bunny', description: q.slice(0, 90), input_message_content: { message_text: '🐰 Думаю…' }, reply_markup: kb };
+  return c.answerInlineQuery([q.length < 2 ? hint : ask1], { cache_time: 0, is_personal: true });
+});
+bot.on('chosen_inline_result', async (c) => {
+  const r = c.chosenInlineResult;
+  if (!r.inline_message_id || !r.result_id.startsWith('q:')) return;
+  const q = r.query.trim().slice(0, 2000);
+  let acc = '', last = '', lastAt = 0;
+  const upd = async (txt) => { if (txt !== last) { last = txt; await c.api.editMessageTextInline(r.inline_message_id, txt.slice(0, 4000), noPrev).catch(() => {}); } };
+  try {
+    const out = await ask(r.from.id, { text: q, ephemeral: true, tgName: r.from.first_name }, (d) => {
+      acc += d;
+      if (Date.now() - lastAt > 1800) { lastAt = Date.now(); upd(`❓ ${q}\n\n${acc} ▍`); }
+    });
+    await upd(`❓ ${q}\n\n${out}`);
+  } catch (e) {
+    await upd(`❓ ${q}\n\n${e.status === 402 ? LIMIT_TEXT(U(r.from.id)) : e.status === 429 ? 'Я занят предыдущим ответом, повторите чуть позже 🐰' : 'Не получилось ответить, попробуйте ещё раз.'}`);
+  }
+});
+
+// ---- Bunny Daily ----
+setInterval(async () => {
+  for (const [id, u] of Object.entries(db)) {
+    const dl = u.s?.tg?.daily; if (!dl || dl === '0') continue; // '0' — наследие старой версии, где числа превращались в строки
+    const { hm, day } = clock(u.s.pv?.tz);
+    if (hm !== (u.s.pv?.time || '08:00') || u.d === day) continue;
+    u.d = day; save();
+    try {
+      let acc = '';
+      await ask(id, { text: 'Составь короткое утреннее сообщение: приветствие и мотивация на день.', silent: true }, (d) => (acc += d));
+      await bot.api.sendMessage(id, acc);
+    } catch (e) { if (e.error_code === 403) { u.s.tg.daily = false; save(); } }
+  }
+}, 30000);
+
+// ======================= ЗАПУСК =======================
+app.listen(PORT, () => console.log('Bunny server on :' + PORT));
+bot.api.getMe().then((i) => { BOT_USER ||= i.username; }).catch(() => {});
+bot.api.setMyCommands([
+  { command: 'start', description: 'Начать' }, { command: 'new', description: 'Новый диалог' },
+  { command: 'model', description: 'Выбрать модель' }, { command: 'balance', description: 'Тариф и токены' }, { command: 'memory', description: 'Что Bunny помнит' },
+  { command: 'forget', description: 'Забыть всё' }, { command: 'search', description: 'Поиск по истории' },
+  { command: 'invite', description: 'Пригласить друзей' }, { command: 'paysupport', description: 'Поддержка по оплате' },
+]).catch(() => {});
+if (WEBAPP.startsWith('https://')) bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Open Bunny', web_app: { url: WEBAPP } } }).catch(() => {});
+bot.start({
+  allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'inline_query', 'chosen_inline_result', 'stopped_message_generation'],
+  onStart: (i) => console.log('Bot @' + i.username),
+});
