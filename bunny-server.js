@@ -301,7 +301,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { void shutdown
 
 const U = (id) => {
   const u = (db[String(id)] ??= { c: Date.now(), t: 0, s: { model: 'Bunny Fast', tg: {}, pv: {}, me: {}, sk: {} }, h: [] });
-  u.mem ??= []; u.tok ??= 0; u.plan ??= { lvl: 0, until: 0 }; u.pay ??= []; u.led ??= []; u.use ??= {}; if (!('s' in u.use)) u.use = { s: 0, n: 0, by: {} }; u.use.by ??= {};
+  u.mem ??= []; u.tok ??= 0; u.freeTok ??= 0; u.freeTokAt ??= 0; u.plan ??= { lvl: 0, until: 0 }; u.pay ??= []; u.led ??= []; u.use ??= {}; if (!('s' in u.use)) u.use = { s: 0, n: 0, by: {} }; u.use.by ??= {};
   return u;
 };
 const displayName = (u) => u.s.me?.name || FALLBACK_NAME;
@@ -318,10 +318,32 @@ const left = (ms) => {
   const h = Math.floor(m / 60); return h >= 24 ? `через ${Math.floor(h / 24)} д ${h % 24} ч` : `через ${h} ч${m % 60 ? ' ' + (m % 60) + ' мин' : ''}`;
 };
 function credit(u, n, why, extra = {}) { u.tok += n; u.led.push({ t: Date.now(), n, why, ...extra }); if (u.led.length > 100) u.led.shift(); }
-function spend(u, n, why) { // для будущей генерации фото/видео: списание токенов
-  if (u.tok < n) throw Object.assign(new Error('tokens'), { status: 402, code: 'tokens' });
-  u.tok -= n; u.led.push({ t: Date.now(), n: -n, why }); save();
+const DAILY_FREE_TOKENS = 20;
+const TOKEN_WINDOW_MS = 24 * 3600e3;
+const MODEL_TOKEN_RATE = { 'Bunny Fast': 1, 'DeepSeek V4.1 Flash': 1, 'Qwen 3.7 Plus': 1.2, 'Bunny Pro': 1.5, 'Claude Sonnet 5.5': 2, 'GPT-5.6 Sol': 2, 'DeepSeek V4 Pro': 2, 'Claude Opus 5.5': 4, 'GPT-6 Astra': 4, 'Claude Fable 5.2': 4 };
+const estimatePromptTokens = (messages) => Math.ceil(JSON.stringify(messages).replace(/data:image\/[^;]+;base64,[A-Za-z0-9+/=]+/g, '[image]').length / 4);
+function refreshFreeTokens(u) {
+  const now = Date.now();
+  if (!u.freeTokAt || now - u.freeTokAt >= TOKEN_WINDOW_MS) { u.freeTok = DAILY_FREE_TOKENS; u.freeTokAt = now; save(); }
 }
+function tokenBalance(u) { refreshFreeTokens(u); return (Number(u.freeTok) || 0) + (Number(u.tok) || 0); }
+function takeTokens(u, amount) {
+  refreshFreeTokens(u);
+  if (tokenBalance(u) < amount) throw Object.assign(new Error('tokens'), { status: 402, code: 'tokens' });
+  const free = Math.min(u.freeTok, amount), paid = amount - free;
+  u.freeTok -= free; u.tok -= paid;
+  return { free, paid, amount };
+}
+function returnTokens(u, hold, amount = hold.amount) {
+  const refund = Math.max(0, hold.amount - amount), freeBack = Math.min(hold.free, refund);
+  u.freeTok += freeBack; u.tok += refund - freeBack;
+  const extra = Math.max(0, amount - hold.amount);
+  if (extra) { const free = Math.min(u.freeTok, extra), paid = Math.min(u.tok, extra - free); u.freeTok -= free; u.tok -= paid; amount = hold.amount + free + paid; }
+  if (amount > 0) u.led.push({ t: Date.now(), n: -amount, why: 'chat_usage', free: Math.min(hold.free, amount) });
+  if (u.led.length > 100) u.led.shift();
+  save();
+}
+function spend(u, n, why) { const hold = takeTokens(u, n); returnTokens(u, hold, n); const entry = u.led.at(-1); if (entry) entry.why = why; }
 
 // Имя берём из Telegram — у пользователя его не спрашиваем.
 function rememberName(u, tgName) {
@@ -556,14 +578,16 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
   uid = String(uid);
   if (busy.has(uid)) throw Object.assign(new Error('busy'), { status: 429 });
   busy.add(uid);
+  let tokenHold = null, tokenUser = null;
   try {
     const u = U(uid);
+    tokenUser = u;
     rememberName(u, tgName);
     const s = u.s, pv = s.pv || {}, name = s.me?.name, lvl = level(u), use = usage(u, !silent);
     const hasPriorConversation = u.h.some((x) => x.r === 'u' || x.r === 'a');
-    if (!silent && use.n >= LIMITS[lvl]) throw Object.assign(new Error('limit'), { status: 402, code: 'limit' });
+    // Общий лимит сообщений заменён на единый токенный кошелёк; use.n остаётся только статистикой.
     let mname = MODELS[s.model] && MODELS[s.model].lvl <= lvl ? s.model : 'Bunny Fast';
-    if (SUBLIMITS[mname] && (use.by[mname] || 0) >= SUBLIMITS[mname]) mname = 'Claude Opus 5.5'; // отдельный лимит модели исчерпан
+    // Стоимость выбранной модели учитывается коэффициентом Bunny-токенов; скрытых квот сообщений нет.
     const m = MODELS[mname];
     const hasVideo = media.some((x) => x.kind === 'video');
     const canSearch = SEARCH_ON && !silent && flag(s.tg.search);
@@ -621,6 +645,12 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
       content: (x.m?.length ? `[${x.m.map((y) => (y.k === 'video' ? 'видео' : y.k === 'doc' ? 'документ' : 'фото')).join(', ')}] ` : '') + x.t,
     }));
     const messages = [{ role: 'system', content: sys }, ...past, { role: 'user', content }];
+    if (!silent) {
+      refreshFreeTokens(u);
+      const inputEstimate = estimatePromptTokens(messages);
+      const reserve = Math.max(1, Math.ceil((inputEstimate + 4096) / 4000 * (MODEL_TOKEN_RATE[mname] || 1)));
+      tokenHold = takeTokens(u, reserve);
+    }
 
     let acc = '', sources = [];
     const put = (d) => { acc += d; onChunk(d); };
@@ -678,7 +708,12 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     } else if (res.text) {
       put(res.text);
     }
-    if (!acc) { if (signal?.aborted) return ''; throw Object.assign(new Error('empty'), { status: 502 }); }
+    if (!acc) { if (signal?.aborted) throw Object.assign(new Error('aborted'), { status: 499 }); throw Object.assign(new Error('empty'), { status: 502 }); }
+    if (tokenHold) {
+      const inputEstimate = estimatePromptTokens(messages), outputEstimate = Math.ceil(acc.length / 4);
+      const actual = Math.max(1, Math.ceil((inputEstimate + outputEstimate) / 4000 * (MODEL_TOKEN_RATE[mname] || 1)));
+      returnTokens(u, tokenHold, actual); tokenHold = null;
+    }
 
     // В историю пишем только после успеха — без «висящих» сообщений
     if (!silent && !ephemeral) {
@@ -693,6 +728,9 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     save();
     if (!silent) learn(u, text);
     return acc;
+  } catch (e) {
+    if (tokenHold && tokenUser) { returnTokens(tokenUser, tokenHold, 0); tokenHold = null; }
+    throw e;
   } finally { busy.delete(uid); }
 }
 
@@ -786,13 +824,13 @@ app.use('/api/admin', adminAuth);
 app.get('/api/admin/overview', (q, r) => {
   const users = Object.values(db), now = Date.now();
   r.json({ users: users.length, activeSubscriptions: users.filter((u) => u.plan?.until > now).length,
-    blocked: users.filter((u) => u.blocked).length, tokens: users.reduce((n, u) => n + (Number(u.tok) || 0), 0),
+    blocked: users.filter((u) => u.blocked).length, tokens: users.reduce((n, u) => n + tokenBalance(u), 0),
     messages: users.reduce((n, u) => n + (Number(u.use?.n) || 0), 0), maintenance: appConfig.maintenance,
     models: Object.keys(MODELS).map((name) => ({ name, enabled: isModelEnabled(name), level: MODELS[name].lvl })), uptime: Math.floor(process.uptime()) });
 });
 app.get('/api/admin/users', (q, r) => {
   const term = String(q.query.q || '').trim().toLowerCase();
-  const rows = Object.entries(db).map(([id, u]) => ({ id, name: displayName(u), tokens: Number(u.tok) || 0,
+  const rows = Object.entries(db).map(([id, u]) => ({ id, name: displayName(u), tokens: tokenBalance(u), paidTokens: Number(u.tok) || 0, freeTokens: Number(u.freeTok) || 0,
     level: level(u), until: Number(u.plan?.until) || 0, blocked: Boolean(u.blocked), messages: Number(u.use?.n) || 0, joined: Number(u.c) || 0 }))
     .filter((u) => !term || u.id.includes(term) || u.name.toLowerCase().includes(term))
     .sort((a, b) => b.joined - a.joined).slice(0, 300);
@@ -801,7 +839,7 @@ app.get('/api/admin/users', (q, r) => {
 app.get('/api/admin/users/:id', (q, r) => {
   if (!/^\d{3,20}$/.test(q.params.id) || !db[q.params.id]) return r.sendStatus(404);
   const u = U(q.params.id);
-  r.json({ id: q.params.id, name: displayName(u), tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked), blockReason: u.blockReason || '',
+  r.json({ id: q.params.id, name: displayName(u), tokens: u.tok, totalTokens: tokenBalance(u), paidTokens: u.tok, freeTokens: (refreshFreeTokens(u), u.freeTok), plan: u.plan, blocked: Boolean(u.blocked), blockReason: u.blockReason || '',
     used: usage(u).n, settings: u.s, payments: u.pay?.length || 0, ledger: (u.led || []).slice(-30), history: (u.h || []).slice(-20) });
 });
 app.patch('/api/admin/users/:id', (q, r) => {
@@ -813,6 +851,7 @@ app.patch('/api/admin/users/:id', (q, r) => {
     if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1e9) return r.status(400).json({ error: 'invalid_tokens' });
     const delta = amount - (Number(u.tok) || 0); u.tok = amount; u.led ||= [];
     u.led.push({ t: Date.now(), n: delta, why: 'admin_adjustment' });
+    if (delta > 0) { u.tokenNotices ||= []; u.tokenNotices.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, amount: delta, at: Date.now() }); if (u.tokenNotices.length > 20) u.tokenNotices.shift(); }
   }
   if (body.planLevel !== undefined || body.planUntil !== undefined) {
     const lvl = Number(body.planLevel ?? u.plan?.lvl ?? 0), until = Number(body.planUntil ?? u.plan?.until ?? 0);
@@ -865,9 +904,10 @@ app.get('/api/admin/backup', (q, r) => {
 
 app.get('/api/me', auth, (q, r) => {
   const u = U(q.uid); rememberName(u, q.tgName);
-  const lvl = level(u), use = usage(u);
+  const lvl = level(u), use = usage(u), tokenNotices = (u.tokenNotices || []).splice(0);
+  if (tokenNotices.length) save();
   r.json({
-    name: displayName(u), tok: u.tok, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
+    tokenNotices, name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
     used: use.n, lim: LIMITS[lvl], reset: resetIn(u), win: WINDOW_H[lvl], mem: u.mem.length, search: SEARCH_ON,
     ref: { link: BOT_USER ? `https://t.me/${BOT_USER}?start=ref_${q.uid}` : '', n: u.refs || 0, earned: u.refEarned || 0, bonus: REF_BONUS },
   });
@@ -956,8 +996,9 @@ const chunks = (t, n = 4000) => {
 };
 const planLine = (u) => { const l = level(u); return l ? `${PLANS[l - 1].name} до ${dateRu(u.plan.until)}` : 'Бесплатный тариф'; };
 const LIMIT_TEXT = (u) => {
-  const l = level(u), w = WINDOW_H[l];
-  return `Лимит сообщений исчерпан (${LIMITS[l]} за ${w === 24 ? 'сутки' : w === 48 ? '2 дня' : w + ' ч'}). Обновится ${left(resetIn(u))}.${l < 2 ? ` Или оформите Bunny ${l ? 'Pro Max' : 'Pro'} — лимиты и модели выше.` : ''}`;
+  const l = level(u);
+  refreshFreeTokens(u);
+  return `Токены закончились. Бесплатные ${DAILY_FREE_TOKENS} токенов обновятся через ${left(Math.max(0, u.freeTokAt + TOKEN_WINDOW_MS - Date.now()))}. Пополните баланс или получите токены у администратора.`;
 };
 
 // Пользователь нажал «стоп» на плашке генерации (Bot API 10.3+: update.stopped_message_generation)
@@ -1070,7 +1111,8 @@ bot.command('stats', (c) => { // только админ
 bot.command('new', (c) => { const u = U(c.from.id); dropMedia(c.from.id, u.h); u.h = []; u.doc = null; save(); return c.reply('Начали с чистого листа 🐰'); });
 bot.command('balance', (c) => {
   const u = U(c.from.id), l = level(u), use = usage(u);
-  return c.reply(`Тариф: ${planLine(u)}\nСообщений: ${use.n} из ${LIMITS[l]}${use.s ? ' · обновится ' + left(resetIn(u)) : ''}\nТокены: ${fmt(u.tok)}`, { reply_markup: webKb('Пополнить / Pro') });
+  refreshFreeTokens(u);
+  return c.reply(`Тариф: ${planLine(u)}\nТокены: ${fmt(tokenBalance(u))} (бесплатно: ${fmt(u.freeTok)}, выдано/куплено: ${fmt(u.tok)})`, { reply_markup: webKb('Пополнить / Pro') });
 });
 bot.command('memory', (c) => {
   const u = U(c.from.id);
