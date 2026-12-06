@@ -878,7 +878,7 @@ app.post('/api/admin/users/:id/gift-plan', async (q, r) => {
     } catch (e) { console.error('gift subscription cancel:', e.message); return r.status(502).json({ error: 'subscription_cancel_failed', message: 'Не удалось отключить прежнее автопродление. Подписка не изменена.' }); }
   }
   const until = start + days * DAY;
-  u.plan = { ...(u.plan || {}), lvl: tier, until, sub: false, subscriptionCharge: null, pendingCancelCharge: null, source: 'admin_gift', giftedAt: now };
+  u.plan = { ...(u.plan || {}), lvl: tier, until, sub: false, subscriptionCharge: null, pendingCancelCharge: null, source: 'admin_gift', giftedAt: now, updatedAt: now };
   const notice = { id: crypto.randomUUID(), level: tier, days, until, at: now };
   u.planNotices ||= []; u.planNotices.push(notice); if (u.planNotices.length > 20) u.planNotices.shift();
   save();
@@ -932,7 +932,7 @@ app.get('/api/me', auth, (q, r) => {
   const u = U(q.uid); rememberName(u, q.tgName);
   const lvl = level(u), use = usage(u);
   r.json({
-    tokenNotices: u.tokenNotices || [], planNotices: u.planNotices || [], name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub), cancelPending: Boolean(u.plan.pendingCancelCharge),
+    tokenNotices: u.tokenNotices || [], planNotices: u.planNotices || [], name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub), cancelPending: Boolean(u.plan.pendingCancelCharge), planUpdatedAt: Number(u.plan.updatedAt) || 0,
     used: use.n, lim: LIMITS[lvl], reset: resetIn(u), win: WINDOW_H[lvl], mem: u.mem.length, search: SEARCH_ON,
     ref: { link: BOT_USER ? `https://t.me/${BOT_USER}?start=ref_${q.uid}` : '', n: u.refs || 0, earned: u.refEarned || 0, bonus: REF_BONUS },
   });
@@ -1115,7 +1115,7 @@ bot.on('message:successful_payment', async (c) => {
     const telegramUntil = Number(sp.subscription_expiration_date) * 1000;
     const until = Number.isFinite(telegramUntil) && telegramUntil > now ? Math.max(telegramUntil, currentUntil) : Math.max(now, currentUntil) + days * DAY;
     const subscriptionCharge = sp.is_recurring ? (sp.is_first_recurring ? ch : (u.plan?.subscriptionCharge || ch)) : null;
-    u.plan = { ...(u.plan || {}), lvl: x.pl.lvl, until, sub: Boolean(sp.is_recurring), source: 'telegram_stars', lastCharge: ch, subscriptionCharge, pendingCancelCharge: previousCancelFailed ? previousSubscriptionCharge : null };
+    u.plan = { ...(u.plan || {}), lvl: x.pl.lvl, until, sub: Boolean(sp.is_recurring), source: 'telegram_stars', lastCharge: ch, subscriptionCharge, pendingCancelCharge: previousCancelFailed ? previousSubscriptionCharge : null, updatedAt: Date.now() };
     const bonus = x.pl.monthlyTok * x.o.m;
     credit(u, bonus, 'plan', { ch, stars: sp.total_amount, tok: bonus, plan: true, planLevel: x.pl.lvl, periodMonths: x.o.m });
     msg = x.pl.name + ' активен до ' + dateRu(until) + ' 🐰 Бонус: ' + fmt(bonus) + ' токенов (баланс ' + fmt(tokenBalance(u)) + ').' + (previousCancelFailed ? '\n\n⚠️ Не удалось подтвердить отмену предыдущего автопродления. Проверьте подписки в Telegram.' : '');
