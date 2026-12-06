@@ -43,7 +43,7 @@ try {
   assert.ok(inlineScripts.length, 'Mini App inline script must exist');
   inlineScripts.forEach((code, index) => new vm.Script(code, { filename: `mini-app-inline-${index + 1}.js` }));
   assert.match(appHtml, /function pullMe\(\)[\s\S]*?\/api\/me/, 'Mini App must load the live server token balance');
-  assert.match(appHtml, /class="n">\'+fmt\(S\.tok\)\+\'<\/div><div class="s">токенов на балансе/, 'Top-up screen must render the live combined token balance, not a hardcoded zero');
+  assert.ok(appHtml.includes("fmt(S.tok)+'</div><div class=\"s\">токенов на балансе"), 'Top-up screen must render the live combined token balance, not a hardcoded zero');
   assert.match(appHtml, /fetch\(API\+'\/api\/pay\/invoice'[\s\S]*?kind:'pack',i:index/, 'Mini App pack purchase must request a server-created invoice');
   assert.match(appHtml, /tgw\.openInvoice\(d\.link[\s\S]*?confirmPackBalance\(before,8\)/, 'Paid invoice must refresh the wallet until the server confirms credited tokens');
   assert.match(serverSource, /app\.post\('\/api\/pay\/invoice', auth[\s\S]*?createInvoiceLink/, 'Server must expose the authenticated Telegram Stars invoice endpoint');
