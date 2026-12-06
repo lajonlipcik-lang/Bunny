@@ -145,9 +145,9 @@ if (!storedUsers.length && LEGACY_SOURCE) {
     for (const [id, value] of entries) putUser.run(String(id), JSON.stringify(value), now);
   });
   migrate(Object.entries(legacy));
-  const backup = LEGACY_SOURCE + '.migrated.bak';
-  if (!fs.existsSync(backup)) fs.renameSync(LEGACY_DB_FILE, backup);
-  else fs.unlinkSync(LEGACY_DB_FILE);
+  let backup = LEGACY_SOURCE + '.migrated.bak';
+  if (fs.existsSync(backup)) backup = LEGACY_SOURCE + '.migrated.' + Date.now() + '.bak';
+  fs.renameSync(LEGACY_SOURCE, backup);
   try { fs.chmodSync(backup, 0o600); } catch {}
   db = Object.assign(Object.create(null), legacy);
   console.log('SQLite: перенесено пользователей из data.json:', Object.keys(db).length);
