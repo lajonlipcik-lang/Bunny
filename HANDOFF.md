@@ -5,13 +5,14 @@
 ## Файлы
 - `bunny-server.js` — весь сервер (бот на grammy + API на express).
 - `public/index.html` — мини-апп. `public/bunny.svg` — логотип.
-- `package.json` (express 4, grammy, mammoth, pdf-parse 1.1.1 — версии закреплены намеренно), `railway.json`, `nixpacks.toml` (ставит ffmpeg), `.env.example`, `.gitignore`.
+- `package.json` (express 4, grammy, mammoth, pdf-parse 1.1.1 и better-sqlite3), `railway.json`, `nixpacks.toml` (ставит ffmpeg и инструменты сборки SQLite), `env.example.txt`, `.gitignore`.
+- Данные пользователей хранятся в SQLite (`/data/bunny.sqlite`); старый `data.json` автоматически переносится в SQLite и сохраняется как `data.json.migrated.bak`.
 
 ## Деплой на Railway (по шагам)
 1. Залей папку в GitHub-репозиторий → Railway → **New Project → Deploy from GitHub repo**.
 2. **Variables**: `BOT_TOKEN` (от @BotFather) и `OPENROUTER_KEY` (openrouter.ai/keys, пополнить баланс). Остальное см. `.env.example`.
 3. **Settings → Networking → Generate Domain** (https-домен). `WEBAPP_URL` задавать не нужно — берётся из `RAILWAY_PUBLIC_DOMAIN`. После появления домена сделай Redeploy.
-4. **Volume**: добавь Volume, mount path `/data`. Без него история, баланс и подписки сотрутся при каждом деплое. `DATA_DIR` берётся из `RAILWAY_VOLUME_MOUNT_PATH` сам.
+4. **Volume**: добавь Volume, mount path `/data`. Без него SQLite, история, баланс и подписки сотрутся при каждом деплое. `DATA_DIR` берётся из `RAILWAY_VOLUME_MOUNT_PATH` сам.
 5. Реплика одна (бот работает через long polling, две реплики дадут ошибку 409).
 6. BotFather: `/setdomain` → домен; для режима `@бот` в любом чате: `/setinline` и `/setinlinefeedback` → Enabled.
 7. Свой Telegram id в `ADMIN_ID` — тогда работают `/stats` и алерты «все модели упали».
@@ -44,12 +45,12 @@
 3. Временно поставь заведомо неверный id первой модели в `CHAIN_FREE` → бот всё равно отвечает (в логах `LLM ✗`).
 4. `FREE_LIMIT=3` → 4-е сообщение получает текст про лимит с временем сброса.
 5. `/model` → смена модели, в мини-аппе тоже поменялась.
-6. Фото, PDF, короткое видео в боте.
+6. Фото, PDF, короткое видео в боте; в логах при запуске должна быть строка `FFmpeg ready`.
 7. Перезапусти деплой → история и баланс на месте (Volume подключён).
 8. Нигде нет «[object Object]».
 
 ## Ограничения (сообщи владельцу)
 - Платежи Stars и генерация фото/видео: оплата работает, **самой генерации нет**.
-- JSON-файл вместо БД — для старта; при росте нужен Postgres/SQLite.
+- SQLite — основное хранилище; на Railway обязателен Volume `/data`. Для нескольких реплик/высокой нагрузки потребуется внешняя PostgreSQL. Встроенное ограничение на одну реплику важно из-за Long Polling.
 - Видео анализируется по 4 кадрам, без звука. Альбомы фото в боте — отдельными сообщениями.
 - Серверную часть я проверял на заглушках (цепочка фолбэков, лимиты, сброс окна). С настоящими Telegram, OpenRouter и Railway не запускал.
