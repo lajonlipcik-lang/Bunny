@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import Database from 'better-sqlite3';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bunny-smoke-'));
@@ -28,6 +29,16 @@ try {
 
   JSON.parse(fs.readFileSync(new URL('../railway.json', import.meta.url), 'utf8'));
   JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+  // Catch syntax errors in the actual Mini App script (server-only checks miss these).
+  const appHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const publicHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.equal(publicHtml, appHtml, 'Root and public Mini App entry files must be identical');
+  const inlineScripts = [...appHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
+    .map((match) => match[1].trim()).filter(Boolean);
+  assert.ok(inlineScripts.length, 'Mini App inline script must exist');
+  inlineScripts.forEach((code, index) => new vm.Script(code, { filename: `mini-app-inline-${index + 1}.js` }));
+  console.log('Mini App inline JavaScript syntax + mirrored entry files: PASS');
   console.log('SQLite WAL + transaction + restart persistence: PASS');
   console.log('Railway/package JSON configuration: PASS');
 } finally {
