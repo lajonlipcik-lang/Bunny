@@ -869,8 +869,10 @@ app.post('/api/admin/users/:id/gift-plan', async (q, r) => {
   if (![1, 2].includes(tier) || ![30, 90, 365].includes(days)) return r.status(400).json({ error: 'invalid_gift_plan' });
   const u = U(id), now = Date.now(), start = Math.max(now, Number(u.plan?.until) || 0);
   if (u.plan?.sub && u.plan.subscriptionCharge) {
-    try { await tg('editUserStarSubscription', { user_id: Number(id), telegram_payment_charge_id: u.plan.subscriptionCharge, is_canceled: true }); }
-    catch (e) { console.error('gift subscription cancel:', e.message); return r.status(502).json({ error: 'subscription_cancel_failed', message: 'Не удалось отключить прежнее автопродление. Подписка не изменена.' }); }
+    try {
+      const cancelled = await tg('editUserStarSubscription', { user_id: Number(id), telegram_payment_charge_id: u.plan.subscriptionCharge, is_canceled: true });
+      if (!cancelled) throw new Error('Telegram did not confirm cancellation');
+    } catch (e) { console.error('gift subscription cancel:', e.message); return r.status(502).json({ error: 'subscription_cancel_failed', message: 'Не удалось отключить прежнее автопродление. Подписка не изменена.' }); }
   }
   const until = start + days * DAY;
   u.plan = { ...(u.plan || {}), lvl: tier, until, sub: false, subscriptionCharge: null, source: 'admin_gift', giftedAt: now };
@@ -954,7 +956,8 @@ app.post('/api/subscription/cancel', auth, async (q, r) => {
   const u = U(q.uid);
   if (!u.plan?.sub || !u.plan.subscriptionCharge || u.plan.until <= Date.now()) return r.status(400).json({ error: 'no_active_recurring_subscription' });
   try {
-    await tg('editUserStarSubscription', { user_id: Number(q.uid), telegram_payment_charge_id: u.plan.subscriptionCharge, is_canceled: true });
+    const cancelled = await tg('editUserStarSubscription', { user_id: Number(q.uid), telegram_payment_charge_id: u.plan.subscriptionCharge, is_canceled: true });
+    if (!cancelled) throw new Error('Telegram did not confirm cancellation');
     u.plan.sub = false; u.plan.cancelledAt = Date.now(); save();
     r.json({ ok: true, until: u.plan.until });
   } catch (e) { console.error('subscription cancel:', e.message); r.status(502).json({ error: 'subscription_cancel_failed', message: 'Telegram не подтвердил отмену автопродления. Попробуйте позже.' }); }
