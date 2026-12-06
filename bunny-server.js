@@ -839,7 +839,7 @@ app.get('/api/admin/users', (q, r) => {
 app.get('/api/admin/users/:id', (q, r) => {
   if (!/^\d{3,20}$/.test(q.params.id) || !db[q.params.id]) return r.sendStatus(404);
   const u = U(q.params.id);
-  r.json({ id: q.params.id, name: displayName(u), tokens: tokenBalance(u), paidTokens: u.tok, freeTokens: (refreshFreeTokens(u), u.freeTok), plan: u.plan, blocked: Boolean(u.blocked), blockReason: u.blockReason || '',
+  r.json({ id: q.params.id, name: displayName(u), tokens: u.tok, totalTokens: tokenBalance(u), paidTokens: u.tok, freeTokens: (refreshFreeTokens(u), u.freeTok), plan: u.plan, blocked: Boolean(u.blocked), blockReason: u.blockReason || '',
     used: usage(u).n, settings: u.s, payments: u.pay?.length || 0, ledger: (u.led || []).slice(-30), history: (u.h || []).slice(-20) });
 });
 app.patch('/api/admin/users/:id', (q, r) => {
