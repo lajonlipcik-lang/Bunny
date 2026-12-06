@@ -538,6 +538,40 @@ async function llmOnce(messages) {
 }
 
 const busy = new Set();
+
+// Определяем вопросы о фактической модели/провайдере на стороне сервера.
+// Не просим LLM угадывать свою инфраструктуру: после fallback это часто приводит к ложным заявлениям.
+function asksRuntimeIdentity(text) {
+  const q = String(text || '').toLowerCase();
+  return /\\b(groq|openrouter|deepseek|openai|gemini|anthropic)\\b|какая\\s+(?:именно\\s+)?модель|назови\\s+(?:точную\\s+)?верси|кто\\s+(?:тебя|вас)\\s+разработал|кто\\s+создал\\s+(?:тебя|вас)|какой\\s+провайдер|какая\\s+нейросеть|какая\\s+llm|model\\s+(?:id|version)|who\\s+(?:made|developed)\\s+you|which\\s+model\\s+(?:are|is)\\s+(?:you|running)/i.test(q);
+}
+const PROVIDER_LABELS = { openrouter: 'OpenRouter', openai: 'OpenAI API', deepseek: 'DeepSeek API', groq: 'Groq API', gemini: 'Google Gemini API' };
+function modelDeveloper(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  if (/^(?:openai\\/|gpt-|o[134](?:-|$)|chatgpt)/.test(id)) return 'OpenAI';
+  if (/^(?:anthropic\\/|claude)/.test(id)) return 'Anthropic';
+  if (/^(?:deepseek\\/|deepseek)/.test(id)) return 'DeepSeek';
+  if (/^(?:qwen\\/|qwen)/.test(id)) return 'Alibaba (Qwen)';
+  if (/^(?:google\\/|gemini)/.test(id)) return 'Google';
+  if (/^(?:meta-llama\\/|llama)/.test(id)) return 'Meta';
+  if (/^(?:mistralai\\/|mistral)/.test(id)) return 'Mistral AI';
+  return 'не удалось достоверно определить по ID модели';
+}
+function runtimeIdentityReply(selectedName, used) {
+  if (!used) return 'Я — Bunny, ИИ-помощник. Точный backend-маршрут этого ответа определить не удалось.';
+  const provider = PROVIDER_LABELS[used.p] || used.p;
+  const developer = modelDeveloper(used.id);
+  return [
+    'Я — Bunny, а не отдельная базовая нейросетевая модель.',
+    `Выбранный в приложении режим: ${selectedName}.`,
+    `Фактически этот ответ обработала модель: ${used.id}.`,
+    `Провайдер, через API которого отправлен запрос: ${provider}.`,
+    `Разработчик базовой модели: ${developer}.`,
+    used.p === 'groq' ? 'Важно: Groq здесь — провайдер/инфраструктура запуска, а не обязательно разработчик самой модели.' : '',
+    'Параметры запроса: потоковая генерация включена (stream=true); Bunny не задаёт temperature и max_tokens в этом запросе — применяются значения провайдера по умолчанию. Внутренние параметры модели (число весов, архитектура и прочие закрытые характеристики) через API не предоставляются.',
+    'Если сработало резервное переключение, здесь указан фактический backend, который обслужил ответ, а не только выбранное название в меню.',
+  ].filter(Boolean).join('\\n');
+}
 // opts: text, media, docs, silent (служебный запрос: без истории и лимитов), ephemeral (inline: без истории), tgName, onStatus
 async function ask(uid, { text = '', media = [], docs = [], silent = false, ephemeral = false, tgName, onStatus } = {}, onChunk = () => {}, signal) {
   uid = String(uid);
@@ -657,7 +691,14 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
         vision,
       }, () => {}, signal);
     }
-    if (res.text) put(res.text);
+    if (asksRuntimeIdentity(text)) {
+      // Ответ формируется сервером из реально использованного элемента цепочки,
+      // а не самой LLM, поэтому она не может выдать Groq за автора другой модели.
+      acc = runtimeIdentityReply(mname, res.used);
+      onChunk(acc);
+    } else if (res.text) {
+      put(res.text);
+    }
     if (!acc) { if (signal?.aborted) return ''; throw Object.assign(new Error('empty'), { status: 502 }); }
 
     // В историю пишем только после успеха — без «висящих» сообщений
