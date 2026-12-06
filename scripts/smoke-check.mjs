@@ -49,6 +49,29 @@ try {
   assert.match(appHtml, /Токены уже зачислены на твой баланс/, 'Gift notification must confirm the token credit');
   assert.match(appHtml, /Теперь на балансе:/, 'Gift notification must show the updated token balance');
   assert.match(appHtml, /ackTokenGift\(notice\.id\)/, 'Gift notice must be acknowledged after its display');
+  assert.match(serverSource, /app\.post\('\/api\/admin\/users\/:id\/gift-plan'/, 'Admin must have a dedicated subscription gifting endpoint');
+  assert.match(serverSource, /planNotices: u\.planNotices \|\| \[\]/, 'Mini App must receive pending gifted subscription notices');
+  assert.match(serverSource, /sp\.total_amount !== x\.stars/, 'Successful payments must match the server-defined Stars price');
+  assert.match(serverSource, /source: 'telegram_stars', lastCharge: ch/, 'Successful plan payments must persist subscription provenance and charge id');
+  assert.match(serverSource, /subscription_period: 2592000/, 'Monthly Stars plans must use Telegram recurring subscription period');
+  assert.match(serverSource, /app\.post\('\/api\/subscription\/cancel', auth/, 'Users must be able to cancel Telegram Stars auto-renewal');
+  assert.match(serverSource, /editUserStarSubscription/, 'Recurring subscriptions must use Telegram cancellation API');
+  assert.match(appHtml, /function cancelPlan\(\)[\s\S]*?\/api\/subscription\/cancel/, 'Mini App must expose recurring subscription cancellation');
+  assert.match(appHtml, /Отключить автопродление/, 'Active recurring plan must show cancellation control');
+  assert.match(serverSource, /cancelPending: Boolean\(u\.plan\.pendingCancelCharge\)/, 'Mini App must be told when a previous recurring charge still needs cancellation');
+  assert.match(appHtml, /S\.planCancelPending=nextCancelPending/, 'Mini App must surface pending cancellation retries');
+  assert.match(serverSource, /planUpdatedAt: Number\(u\.plan\.updatedAt\) \|\| 0/, 'Server must expose monotonic plan version for payment confirmation');
+  assert.match(appHtml, /Number\(d\.planUpdatedAt\)>previousVersion/, 'Checkout must wait for a new server-confirmed plan version');
+  assert.match(appHtml, /function payPlan\(\)[\s\S]*?kind:'plan',tier:tier,pl:period/, 'Plan CTA must create a server-priced subscription invoice');
+  assert.match(appHtml, /tgw\.openInvoice\(d\.link[\s\S]*?confirmPlan\(tier,before,12\)/, 'Paid plan invoice must wait for server-side activation');
+  assert.match(appHtml, /S\.pro=nextLevel[\s\S]*?S\.planUntil=nextUntil/, 'Mini App must synchronize premium level and expiry from the server');
+  assert.match(appHtml, /Bunny решил сделать тебе подарок!/, 'Gifted plans must use Bunny-branded notification');
+  assert.doesNotMatch(appHtml, /Оплата через Telegram Stars пока не подключена/, 'Subscription CTA must not remain a payment placeholder');
+  const adminHtml = fs.readFileSync(new URL('../public/admin.html', import.meta.url), 'utf8');
+  assert.match(adminHtml, /giftPlanBtn[\s\S]*?\/gift-plan/, 'Admin UI must expose the subscription gift action');
+  const adminScripts = [...adminHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map((match) => match[1].trim()).filter(Boolean);
+  adminScripts.forEach((code, index) => new vm.Script(code, { filename: `admin-inline-${index + 1}.js` }));
+
 
   assert.ok(appHtml.includes("fmt(S.tok)+'</div><div class=\"s\">токенов на балансе"), 'Top-up screen must render the live combined token balance, not a hardcoded zero');
   assert.match(appHtml, /fetch\(API\+'\/api\/pay\/invoice'[\s\S]*?kind:'pack',i:index/, 'Mini App pack purchase must request a server-created invoice');
