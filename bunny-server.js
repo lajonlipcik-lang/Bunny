@@ -321,7 +321,7 @@ function credit(u, n, why, extra = {}) { u.tok += n; u.led.push({ t: Date.now(),
 const DAILY_FREE_TOKENS = 20;
 const TOKEN_WINDOW_MS = 24 * 3600e3;
 const MODEL_TOKEN_RATE = { 'Bunny Fast': 1, 'DeepSeek V4.1 Flash': 1, 'Qwen 3.7 Plus': 1.2, 'Bunny Pro': 1.5, 'Claude Sonnet 5.5': 2, 'GPT-5.6 Sol': 2, 'DeepSeek V4 Pro': 2, 'Claude Opus 5.5': 4, 'GPT-6 Astra': 4, 'Claude Fable 5.2': 4 };
-const estimatePromptTokens = (messages) => Math.ceil(JSON.stringify(messages).replace(/data:image\\/[^;]+;base64,[A-Za-z0-9+/=]+/g, '[image]').length / 4);
+const estimatePromptTokens = (messages) => Math.ceil(JSON.stringify(messages).replace(/data:image\/[^;]+;base64,[A-Za-z0-9+/=]+/g, '[image]').length / 4);
 function refreshFreeTokens(u) {
   const now = Date.now();
   if (!u.freeTokAt || now - u.freeTokAt >= TOKEN_WINDOW_MS) { u.freeTok = DAILY_FREE_TOKENS; u.freeTokAt = now; save(); }
