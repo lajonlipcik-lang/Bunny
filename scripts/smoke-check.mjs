@@ -80,6 +80,9 @@ try {
   assert.match(serverSource, /bot\.on\('message:successful_payment'[\s\S]*?credit\(u, x\.p\.tok, 'pack'/, 'Successful pack payment must credit tokens server-side');
   assert.match(appHtml, /if\(S\.err=='blocked'\)\{checkAccess\(true\);return\}/, 'Blocked access must be revalidated against the server');
   assert.doesNotMatch(appHtml, /closest\('\[data-er="recheck"\]'\)[\s\S]{0,180}errClear\(\)/, 'Recheck must not clear a blocked screen without server confirmation');
+
+  assert.match(serverSource, /plan_gifted[\\s\\S]{0,180}flush\(\);[\\s\\S]{0,100}await supaSyncChain/, 'Admin gifted subscriptions must persist immediately and wait for Supabase sync');
+  assert.match(appHtml, /Bunny предупреждает|bunny-public-notice/);
   console.log('Mini App inline JavaScript syntax + token/access regression checks + mirrored entry files: PASS');
   console.log('SQLite WAL + transaction + restart persistence: PASS');
   console.log('Railway/package JSON configuration: PASS');
