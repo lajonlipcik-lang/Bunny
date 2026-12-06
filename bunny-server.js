@@ -778,14 +778,14 @@ app.get('/api/admin/users', (q, r) => {
   r.json(rows);
 });
 app.get('/api/admin/users/:id', (q, r) => {
-  if (!/^\\d{3,20}$/.test(q.params.id) || !db[q.params.id]) return r.sendStatus(404);
+  if (!/^\d{3,20}$/.test(q.params.id) || !db[q.params.id]) return r.sendStatus(404);
   const u = U(q.params.id);
   r.json({ id: q.params.id, name: displayName(u), tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked),
     used: usage(u).n, settings: u.s, payments: u.pay?.length || 0, ledger: (u.led || []).slice(-30), history: (u.h || []).slice(-20) });
 });
 app.patch('/api/admin/users/:id', (q, r) => {
   const id = q.params.id;
-  if (!/^\\d{3,20}$/.test(id) || !db[id]) return r.sendStatus(404);
+  if (!/^\d{3,20}$/.test(id) || !db[id]) return r.sendStatus(404);
   const u = U(id), body = q.body || {};
   if (body.tokens !== undefined) {
     const amount = Number(body.tokens);
