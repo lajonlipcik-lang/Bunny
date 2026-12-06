@@ -467,7 +467,7 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
         : 'Имя пользователя неизвестно. Не спрашивай имя и не выдумывай его — обращайся нейтрально, без имени.',
       'Если приложены фото или кадры из видео — опиши и разбери то, что видно. Кадры видео идут по порядку.',
       'Пиши простым текстом без Markdown-заголовков; для списков используй «—».',
-      canSearch && 'Для свежих или проверяемых фактов вызывай web_search. Опираясь на результаты, ссылайся на источники номерами [1], [2].',
+      canSearch && 'У тебя есть настоящий инструмент web_search для поиска в интернете. ОБЯЗАТЕЛЬНО вызывай его, если пользователь прямо просит найти/проверить информацию в интернете, а также для текущих и меняющихся сведений: новости, события, погода, курсы валют, цены, расписания, версии ПО, действующие правила, характеристики и сравнения актуальных продуктов/сервисов. Не выдавай ответ из памяти за результат поиска. Формулируй конкретные поисковые запросы; если вопрос состоит из нескольких частей, можешь выполнить несколько поисков. После поиска внимательно сопоставь источники, отделяй подтверждённые факты от предположений и добавляй ссылки на использованные источники в конце ответа. Если поиск не удался или источников нет — честно сообщи об этом. Не используй поиск для обычной беседы и стабильных общеизвестных фактов.',
       pv.style && `Выбранный пользователем стиль общения: ${pv.style}. Следуй ему последовательно.`,
       pv.lang && `Выбранный пользователем язык ответов: ${pv.lang}.`,
       pv.trait && `Заданные пользователем черты характера: ${pv.trait}. Учитывай их, не противореча выбранному стилю.`,
@@ -489,18 +489,53 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     let acc = '', sources = [];
     const put = (d) => { acc += d; onChunk(d); };
     const vision = media.length > 0;
-    let res = await callLLM({ chain: m.chain, messages, tools: canSearch ? TOOLS : undefined, vision }, put, signal);
-    if (res.calls.length && canSearch) { // один раунд поиска
-      const call = res.calls[0];
-      let query = ''; try { query = JSON.parse(call.args || '{}').query || ''; } catch {}
+    // Первый проход не показываем пользователю: модель может сначала запросить поиск.
+    let res = await callLLM({ chain: m.chain, messages, tools: canSearch ? TOOLS : undefined, vision }, () => {}, signal);
+    for (let round = 0; round < 2 && res.calls?.length && canSearch; round++) {
+      const calls = res.calls.filter((c) => c.name === 'web_search').slice(0, 3);
+      if (!calls.length) break;
       onStatus?.('🔎 Ищу в интернете…');
-      try { sources = await webSearch(query || text); } catch (e) { console.error('search:', e.message); }
-      messages.push(
-        { role: 'assistant', content: res.text || null, tool_calls: [{ id: call.id, type: 'function', function: { name: 'web_search', arguments: call.args || '{}' } }] },
-        { role: 'tool', tool_call_id: call.id, content: sources.length ? JSON.stringify(sources.map((x, i) => ({ n: i + 1, ...x }))) : 'Поиск недоступен, ответь по своим знаниям и скажи об этом.' });
-      res = await callLLM({ chain: [res.used, ...m.chain.filter((x) => x !== res.used)], messages, vision }, put, signal);
+      const assistantCalls = calls.map((c, i) => ({
+        id: c.id || `bunny_search_${round}_${i}`,
+        type: 'function',
+        function: { name: 'web_search', arguments: c.args || '{}' },
+      }));
+      messages.push({ role: 'assistant', content: res.text || null, tool_calls: assistantCalls });
+      for (let i = 0; i < calls.length; i++) {
+        const call = calls[i];
+        let query = '';
+        try {
+          const args = JSON.parse(call.args || '{}');
+          if (typeof args.query === 'string') query = args.query.trim().slice(0, 300);
+        } catch {}
+        if (query.length < 2) query = text.trim().slice(0, 300);
+        let found = [];
+        try {
+          if (query.length >= 2) found = await webSearch(query);
+          sources.push(...found);
+        } catch (e) {
+          console.error('search:', e.message);
+        }
+        const unique = [...new Map(sources.map((x) => [x.url, x])).values()].slice(0, 10);
+        sources = unique;
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id || `bunny_search_${round}_${i}`,
+          content: found.length
+            ? JSON.stringify(found.map((x) => ({ title: x.title, url: x.url, text: x.text })))
+            : 'По этому запросу поиск не вернул результатов или временно недоступен. Не утверждай, что нашёл информацию; при необходимости попробуй уточнённый запрос.',
+        });
+      }
+      // Следующий проход уже видит найденные страницы; разрешаем ещё один уточняющий поиск.
+      res = await callLLM({
+        chain: [res.used, ...m.chain.filter((x) => x !== res.used)],
+        messages,
+        tools: round === 0 ? TOOLS : undefined,
+        vision,
+      }, () => {}, signal);
     }
-    if (sources.length && acc) put('\n\nИсточники:\n' + sources.map((x, i) => `${i + 1}. ${x.title} — ${x.url}`).join('\n'));
+    if (res.text) put(res.text);
+    if (sources.length) put('\n\nИсточники:\n' + sources.map((x, i) => `${i + 1}. ${x.title} — ${x.url}`).join('\n'));
     if (!acc) { if (signal?.aborted) return ''; throw Object.assign(new Error('empty'), { status: 502 }); }
 
     // В историю пишем только после успеха — без «висящих» сообщений
