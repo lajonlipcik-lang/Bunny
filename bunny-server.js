@@ -904,13 +904,21 @@ app.get('/api/admin/backup', (q, r) => {
 
 app.get('/api/me', auth, (q, r) => {
   const u = U(q.uid); rememberName(u, q.tgName);
-  const lvl = level(u), use = usage(u), tokenNotices = (u.tokenNotices || []).splice(0);
-  if (tokenNotices.length) save();
+  const lvl = level(u), use = usage(u);
   r.json({
-    tokenNotices, name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
+    tokenNotices: u.tokenNotices || [], name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
     used: use.n, lim: LIMITS[lvl], reset: resetIn(u), win: WINDOW_H[lvl], mem: u.mem.length, search: SEARCH_ON,
     ref: { link: BOT_USER ? `https://t.me/${BOT_USER}?start=ref_${q.uid}` : '', n: u.refs || 0, earned: u.refEarned || 0, bonus: REF_BONUS },
   });
+});
+app.post('/api/token-notices/ack', auth, (q, r) => {
+  const u = U(q.uid), ids = Array.isArray(q.body?.ids) ? q.body.ids.filter((id) => typeof id === 'string' && id.length <= 100).slice(0, 50) : [];
+  if (ids.length) {
+    const acknowledged = new Set(ids);
+    u.tokenNotices = (u.tokenNotices || []).filter((notice) => !acknowledged.has(notice.id));
+    save();
+  }
+  r.json({ ok: true });
 });
 app.get('/api/settings', auth, (q, r) => { const u = U(q.uid); rememberName(u, q.tgName); r.json({ t: u.t, s: u.s, name: displayName(u) }); });
 app.put('/api/settings', auth, (q, r) => {
