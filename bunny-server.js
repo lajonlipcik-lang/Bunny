@@ -13,7 +13,7 @@ import Database from 'better-sqlite3';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const {
-  BOT_TOKEN, WEBAPP_URL, LLM_KEY, OPENROUTER_KEY, OPENAI_KEY, DEEPSEEK_KEY, GROQ_KEY, GEMINI_KEY,
+  BOT_TOKEN, WEBAPP_URL, ADMIN_KEY, LLM_KEY, OPENROUTER_KEY, OPENAI_KEY, DEEPSEEK_KEY, GROQ_KEY, GEMINI_KEY,
   CG_KEY, TAVILY_KEY, ADMIN_ID, SUPPORT_CONTACT, BOT_USERNAME,
   SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY,
   LLM_URL = 'https://api.openai.com/v1/chat/completions',
@@ -129,6 +129,20 @@ sql.pragma('journal_mode = WAL');
 sql.pragma('synchronous = FULL');
 sql.pragma('busy_timeout = 5000');
 sql.exec('CREATE TABLE IF NOT EXISTS users (telegram_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)');
+sql.exec('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)');
+const getAppSetting = sql.prepare('SELECT value FROM app_settings WHERE key = ?');
+const putAppSetting = sql.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at');
+function readAppSetting(key, fallback) { try { const row = getAppSetting.get(key); return row ? JSON.parse(row.value) : fallback; } catch { return fallback; } }
+function writeAppSetting(key, value) { putAppSetting.run(key, JSON.stringify(value), Date.now()); }
+let appConfig = readAppSetting('config', { maintenance: { on: false, message: 'Bunny временно на техническом обслуживании.' }, disabledModels: [], publicNotice: '' });
+if (!appConfig || typeof appConfig !== 'object' || Array.isArray(appConfig)) appConfig = { maintenance: { on: false, message: 'Bunny временно на техническом обслуживании.' }, disabledModels: [], publicNotice: '' };
+appConfig.maintenance = { on: Boolean(appConfig.maintenance?.on), message: String(appConfig.maintenance?.message || 'Bunny временно на техническом обслуживании.').slice(0, 500) };
+appConfig.disabledModels = Array.isArray(appConfig.disabledModels) ? appConfig.disabledModels.filter((n) => typeof n === 'string') : [];
+appConfig.publicNotice = String(appConfig.publicNotice || '').slice(0, 500);
+const adminLogs = [];
+function adminLog(action, details = {}) { adminLogs.unshift({ at: Date.now(), action, details }); if (adminLogs.length > 200) adminLogs.length = 200; console.log('[ADMIN]', action, JSON.stringify(details)); }
+const isModelEnabled = (name) => Boolean(MODELS[name] && !appConfig.disabledModels.includes(name));
+function persistAppConfig() { writeAppSetting('config', appConfig); }
 try { fs.chmodSync(DB_FILE, 0o600); } catch {}
 let db = Object.create(null);
 const storedUsers = sql.prepare('SELECT telegram_id, data FROM users').all();
@@ -330,7 +344,7 @@ function cleanSettings(s) {
   try { const j = JSON.stringify(s.sk ?? {}); if (j.length < 10000) sk = JSON.parse(j); } catch {}
   const me = prim(s.me); me.name = cleanName(s.me?.name);
   const fav = prim(s.fav);
-  return { fav, model: MODELS[s.model] ? s.model : 'Bunny Fast', lang: str(s.lang, 24), tg: prim(s.tg), pv, me, sk };
+  return { fav, model: isModelEnabled(s.model) ? s.model : 'Bunny Fast', lang: str(s.lang, 24), tg: prim(s.tg), pv, me, sk };
 }
 
 // ======================= ФОТО / ВИДЕО / ДОКУМЕНТЫ =======================
@@ -688,6 +702,7 @@ function auth(req, res, next) {
     if (!hashOk || !Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 60 || now - authDate > 86400) throw 0;
     const user = JSON.parse(p.get('user') || 'null');
     if (!user || !Number.isSafeInteger(Number(user.id)) || Number(user.id) <= 0) throw 0;
+    if (db[String(user.id)]?.blocked && String(user.id) !== String(ADMIN_ID || '')) throw 0;
     req.uid = String(user.id); req.tgName = user.first_name;
     next();
   } catch { res.sendStatus(401); }
@@ -729,11 +744,101 @@ const PUB = HAS_PUBLIC ? path.join(__dir, 'public') : __dir;
 if (HAS_PUBLIC) app.use(express.static(PUB, { index: false, maxAge: '1h' }));
 else app.get('/bunny.svg', (q, r) => r.sendFile(path.join(__dir, 'bunny.svg')));
 app.get('/health', (q, r) => r.send('ok'));
+app.get('/api/status', (q, r) => r.json({ maintenance: Boolean(appConfig.maintenance.on), message: appConfig.maintenance.message, notice: appConfig.publicNotice }));
+app.get('/admin', (q, r) => r.sendFile(path.join(PUB, 'admin.html')));
 app.get('/', (q, r) => {
   let html;
   try { html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8'); }
   catch { return r.status(500).send('Положите index.html в папку public/'); }
   r.type('html').send(html.replace(/<head[^>]*>/i, (h) => `${h}<script>window.BUNNY_API=location.origin;window.BUNNY_LOGO='/bunny.svg'</script>`));
+});
+
+
+function adminAuth(req, res, next) {
+  const supplied = String(req.get('X-Admin-Key') || '');
+  const expected = String(ADMIN_KEY || '');
+  if (!expected || !supplied || supplied.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) return res.status(401).json({ error: 'unauthorized', message: 'Неверный пароль администратора' });
+  next();
+}
+app.use('/api/admin', adminAuth);
+app.get('/api/admin/overview', (q, r) => {
+  const users = Object.values(db), now = Date.now();
+  r.json({ users: users.length, activeSubscriptions: users.filter((u) => u.plan?.until > now).length,
+    blocked: users.filter((u) => u.blocked).length, tokens: users.reduce((n, u) => n + (Number(u.tok) || 0), 0),
+    messages: users.reduce((n, u) => n + (Number(u.use?.n) || 0), 0), maintenance: appConfig.maintenance,
+    models: Object.keys(MODELS).map((name) => ({ name, enabled: isModelEnabled(name), level: MODELS[name].lvl })), uptime: Math.floor(process.uptime()) });
+});
+app.get('/api/admin/users', (q, r) => {
+  const term = String(q.query.q || '').trim().toLowerCase();
+  const rows = Object.entries(db).map(([id, u]) => ({ id, name: displayName(u), tokens: Number(u.tok) || 0,
+    level: level(u), until: Number(u.plan?.until) || 0, blocked: Boolean(u.blocked), messages: Number(u.use?.n) || 0, joined: Number(u.c) || 0 }))
+    .filter((u) => !term || u.id.includes(term) || u.name.toLowerCase().includes(term))
+    .sort((a, b) => b.joined - a.joined).slice(0, 300);
+  r.json(rows);
+});
+app.get('/api/admin/users/:id', (q, r) => {
+  if (!/^\\d{3,20}$/.test(q.params.id) || !db[q.params.id]) return r.sendStatus(404);
+  const u = U(q.params.id);
+  r.json({ id: q.params.id, name: displayName(u), tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked),
+    used: usage(u).n, settings: u.s, payments: u.pay?.length || 0, ledger: (u.led || []).slice(-30), history: (u.h || []).slice(-20) });
+});
+app.patch('/api/admin/users/:id', (q, r) => {
+  const id = q.params.id;
+  if (!/^\\d{3,20}$/.test(id) || !db[id]) return r.sendStatus(404);
+  const u = U(id), body = q.body || {};
+  if (body.tokens !== undefined) {
+    const amount = Number(body.tokens);
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1e9) return r.status(400).json({ error: 'invalid_tokens' });
+    const delta = amount - (Number(u.tok) || 0); u.tok = amount; u.led ||= [];
+    u.led.push({ t: Date.now(), n: delta, why: 'admin_adjustment' });
+  }
+  if (body.planLevel !== undefined || body.planUntil !== undefined) {
+    const lvl = Number(body.planLevel ?? u.plan?.lvl ?? 0), until = Number(body.planUntil ?? u.plan?.until ?? 0);
+    if (![0,1,2].includes(lvl) || !Number.isSafeInteger(until) || until < 0) return r.status(400).json({ error: 'invalid_plan' });
+    u.plan = { ...(u.plan || {}), lvl, until, sub: false };
+  }
+  if (body.blocked !== undefined) u.blocked = Boolean(body.blocked);
+  save(); adminLog('user_updated', { id, tokens: u.tok, blocked: Boolean(u.blocked), plan: u.plan });
+  r.json({ ok: true, id, tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked) });
+});
+app.get('/api/admin/maintenance', (q, r) => r.json(appConfig.maintenance));
+app.put('/api/admin/maintenance', (q, r) => {
+  const on = Boolean(q.body?.on), message = String(q.body?.message || 'Bunny временно на техническом обслуживании.').trim().slice(0, 500);
+  appConfig.maintenance = { on, message }; persistAppConfig(); adminLog('maintenance_changed', { on, message });
+  r.json({ ok: true, maintenance: appConfig.maintenance });
+});
+app.get('/api/admin/models', (q, r) => r.json(Object.keys(MODELS).map((name) => ({ name, enabled: isModelEnabled(name), level: MODELS[name].lvl }))));
+app.put('/api/admin/models', (q, r) => {
+  const disabled = Array.isArray(q.body?.disabled) ? q.body.disabled.filter((n) => typeof n === 'string' && MODELS[n]) : null;
+  if (!disabled) return r.status(400).json({ error: 'disabled_must_be_array' });
+  appConfig.disabledModels = [...new Set(disabled)]; persistAppConfig(); adminLog('models_changed', { disabled: appConfig.disabledModels });
+  r.json({ ok: true, models: Object.keys(MODELS).map((name) => ({ name, enabled: isModelEnabled(name), level: MODELS[name].lvl })) });
+});
+app.get('/api/admin/settings', (q, r) => r.json({ maintenance: appConfig.maintenance, disabledModels: appConfig.disabledModels, publicNotice: appConfig.publicNotice, limits: LIMITS, windows: WINDOW_H }));
+app.put('/api/admin/settings', (q, r) => {
+  if (q.body?.publicNotice !== undefined) appConfig.publicNotice = String(q.body.publicNotice || '').slice(0, 500);
+  persistAppConfig(); adminLog('settings_changed', { publicNotice: Boolean(appConfig.publicNotice) });
+  r.json({ ok: true, settings: { maintenance: appConfig.maintenance, disabledModels: appConfig.disabledModels, publicNotice: appConfig.publicNotice } });
+});
+app.post('/api/admin/broadcast', async (q, r) => {
+  const message = String(q.body?.message || '').trim().slice(0, 4000);
+  if (!message) return r.status(400).json({ error: 'empty_message' });
+  const ids = Object.keys(db), results = { sent: 0, failed: 0 };
+  for (const id of ids) {
+    try { await bot.api.sendMessage(Number(id), message, { link_preview_options: { is_disabled: true } }); results.sent++; }
+    catch { results.failed++; }
+    if ((results.sent + results.failed) % 20 === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  adminLog('broadcast_sent', { total: ids.length, ...results });
+  r.json({ ok: true, total: ids.length, ...results });
+});
+app.get('/api/admin/logs', (q, r) => r.json(adminLogs.slice(0, 100)));
+app.get('/api/admin/backup', (q, r) => {
+  const snapshot = { createdAt: new Date().toISOString(), users: db, settings: appConfig };
+  r.setHeader('Content-Type', 'application/json; charset=utf-8');
+  r.setHeader('Content-Disposition', 'attachment; filename="bunny-backup.json"');
+  r.send(JSON.stringify(snapshot));
 });
 
 app.get('/api/me', auth, (q, r) => {
@@ -837,8 +942,21 @@ const LIMIT_TEXT = (u) => {
 const live = new Map(); // `${chat}:${draft_id}` -> AbortController
 bot.use(async (c, next) => {
   const st = c.update.stopped_message_generation;
-  if (!st) return next();
-  live.get(`${st.chat.id}:${st.draft_id}`)?.abort();
+  if (st) { live.get(`${st.chat.id}:${st.draft_id}`)?.abort(); return; }
+  const fromId = c.from?.id;
+  if (appConfig.maintenance.on && String(fromId || '') !== String(ADMIN_ID || '') &&
+      !c.message?.successful_payment && !c.preCheckoutQuery) {
+    const note = appConfig.maintenance.message || 'Bunny временно на техническом обслуживании.';
+    if (c.callbackQuery) return c.answerCallbackQuery({ text: note.slice(0, 190), show_alert: true }).catch(() => {});
+    if (c.chat?.id) return c.reply(note).catch(() => {});
+    return;
+  }
+  if (fromId && db[String(fromId)]?.blocked && String(fromId) !== String(ADMIN_ID || '') &&
+      !c.message?.successful_payment && !c.preCheckoutQuery) {
+    if (c.chat?.id) return c.reply('Доступ к Bunny временно ограничен.').catch(() => {});
+    return;
+  }
+  return next();
 });
 
 // ---- Оплата Stars ----
@@ -908,13 +1026,14 @@ bot.command('start', (c) => {
 // Выбор модели прямо в боте (синхронно с мини-аппом)
 const modelKb = (u) => {
   const l = level(u), kb = new InlineKeyboard();
-  Object.entries(MODELS).forEach(([n, m], i) => kb.text(`${n === u.s.model ? '✅ ' : m.lvl > l ? '🔒 ' : ''}${n}`, 'm:' + i).row());
+  Object.entries(MODELS).forEach(([n, m], i) => kb.text(`${!isModelEnabled(n) ? '⛔ ' : n === u.s.model ? '✅ ' : m.lvl > l ? '🔒 ' : ''}${n}`, 'm:' + i).row());
   return kb;
 };
 bot.command('model', (c) => { const u = U(c.from.id); return c.reply(`Текущая модель: ${u.s.model}\nВыберите (🔒 — нужен Pro/Pro Max):`, { reply_markup: modelKb(u) }); });
 bot.callbackQuery(/^m:(\d+)$/, async (c) => {
   const n = Object.keys(MODELS)[Number(c.match[1])], u = U(c.from.id);
   if (!n) return c.answerCallbackQuery();
+  if (!isModelEnabled(n)) return c.answerCallbackQuery({ text: 'Эта модель временно отключена администратором', show_alert: true });
   if (MODELS[n].lvl > level(u)) return c.answerCallbackQuery({ text: `Нужен ${PLANS[MODELS[n].lvl - 1].name} 🔒`, show_alert: true });
   u.s.model = n; u.t = Date.now(); save();
   await c.answerCallbackQuery({ text: 'Модель: ' + n });
