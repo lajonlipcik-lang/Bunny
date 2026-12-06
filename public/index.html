@@ -745,17 +745,17 @@ function bf(u,h,ms){var c=window.AbortController?new AbortController():0,t=c&&se
 /* рынок: с сервером ходим через него (/api/cg), без сервера — напрямую */
 function cg(p){return API?bf(API+'/api/cg'+p,apiH(),30000):bf('https://api.coingecko.com/api/v3'+p,null,30000)}
 function netErr(e){var st=e&&e.status;if(st===undefined||S.err)return;if(st!==0){if(Date.now()-NE<300000)return;NE=Date.now()}showErr(errFor(st))}
-function chkMaint(cb){if(!STATUS_URL)return cb&&cb(MAINT.on);bf(STATUS_URL+(STATUS_URL.indexOf('?')>-1?'&':'?')+'t='+Date.now()).then(function(r){return r.json()}).then(function(j){MAINT.on=!!(j&&j.maintenance);cb&&cb(MAINT.on)}).catch(function(){cb&&cb(MAINT.on)})}
+function chkMaint(cb){var url=STATUS_URL||(API?API+'/api/status':'');if(!url)return cb&&cb(MAINT.on);bf(url+(url.indexOf('?')>-1?'&':'?')+'t='+Date.now()).then(function(r){return r.json()}).then(function(j){MAINT.on=!!(j&&j.maintenance);MAINT.notice=String(j&&j.notice||'').slice(0,500);var banner=document.getElementById('bunny-public-notice');if(MAINT.notice){if(!banner){banner=document.createElement('div');banner.id='bunny-public-notice';banner.style.cssText='position:sticky;top:0;z-index:9999;padding:11px 16px;text-align:center;background:#17365a;color:#fff;border-bottom:1px solid #4a83c5;font:500 14px/1.4 system-ui';document.body.insertBefore(banner,document.body.firstChild)}banner.textContent=MAINT.notice}else if(banner)banner.remove();cb&&cb(MAINT.on)}).catch(function(){cb&&cb(MAINT.on)})}
 function maintTick(){chkMaint(function(on){if(on&&S.err!='maintenance')showErr('maintenance');else if(!on&&S.err=='maintenance')errClear()})}
 window.addEventListener('error',function(e){if(!e.filename||e.filename.indexOf('http')!=0&&e.filename.indexOf('file')!=0||/ResizeObserver|Script error/.test(e.message||''))return;netErr({status:500})});
 window.addEventListener('unhandledrejection',function(e){var r=e.reason;if(r&&typeof r.status=='number')return netErr(r)});
 document.addEventListener('click',function(e){var x=e.target.closest('[data-er="recheck"]');if(!x)return;e.stopPropagation();chkMaint(function(on){if(on)toast('Работы ещё идут');else errClear()})},true);
 try{if(tgw&&tgw.isVersionAtLeast&&!tgw.isVersionAtLeast('6.1'))S.err=505;else if(navigator.onLine===false)S.err='offline'}catch(x){}
-if(MAINT.on)S.err='maintenance';else if(STATUS_URL)maintTick();
-setInterval(function(){if(STATUS_URL&&!document.hidden)maintTick()},60000);
+if(MAINT.on)S.err='maintenance';
 
 /* чат с Bunny и синхронизация с ботом */
 var API=window.BUNNY_API||'',CHT={m:[],att:[],busy:0,ctl:null},botTm=0;
+if(API){maintTick();setInterval(function(){if(!document.hidden)maintTick()},15000)}
 function BURST(){var p=[],i,a,r;for(i=0;i<18;i++){a=i*Math.PI/9;r=i%2?9.2:12.6;p.push((15+r*Math.cos(a)).toFixed(1)+','+(16+r*Math.sin(a)).toFixed(1))}return p.join(' ')}
 var TKI='<svg class="tki" viewBox="22 18 176 168"><use href="#bunny"/></svg>';
 function apiH(){return {'Content-Type':'application/json','X-Init-Data':(tgw&&tgw.initData)||''}}
