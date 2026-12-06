@@ -707,7 +707,7 @@ async function ask(uid, { text = '', media = [], docs = [], silent = false, ephe
     } else if (res.text) {
       put(res.text);
     }
-    if (!acc) { if (signal?.aborted) return ''; throw Object.assign(new Error('empty'), { status: 502 }); }
+    if (!acc) { if (signal?.aborted) throw Object.assign(new Error('aborted'), { status: 499 }); throw Object.assign(new Error('empty'), { status: 502 }); }
     if (tokenHold) {
       const inputEstimate = Math.ceil(JSON.stringify(messages).length / 4), outputEstimate = Math.ceil(acc.length / 4);
       const actual = Math.max(1, Math.ceil((inputEstimate + outputEstimate) / 4000 * (MODEL_TOKEN_RATE[mname] || 1)));
@@ -829,7 +829,7 @@ app.get('/api/admin/overview', (q, r) => {
 });
 app.get('/api/admin/users', (q, r) => {
   const term = String(q.query.q || '').trim().toLowerCase();
-  const rows = Object.entries(db).map(([id, u]) => ({ id, name: displayName(u), tokens: Number(u.tok) || 0,
+  const rows = Object.entries(db).map(([id, u]) => ({ id, name: displayName(u), tokens: tokenBalance(u), paidTokens: Number(u.tok) || 0, freeTokens: Number(u.freeTok) || 0,
     level: level(u), until: Number(u.plan?.until) || 0, blocked: Boolean(u.blocked), messages: Number(u.use?.n) || 0, joined: Number(u.c) || 0 }))
     .filter((u) => !term || u.id.includes(term) || u.name.toLowerCase().includes(term))
     .sort((a, b) => b.joined - a.joined).slice(0, 300);
@@ -993,8 +993,9 @@ const chunks = (t, n = 4000) => {
 };
 const planLine = (u) => { const l = level(u); return l ? `${PLANS[l - 1].name} до ${dateRu(u.plan.until)}` : 'Бесплатный тариф'; };
 const LIMIT_TEXT = (u) => {
-  const l = level(u), w = WINDOW_H[l];
-  return `Лимит сообщений исчерпан (${LIMITS[l]} за ${w === 24 ? 'сутки' : w === 48 ? '2 дня' : w + ' ч'}). Обновится ${left(resetIn(u))}.${l < 2 ? ` Или оформите Bunny ${l ? 'Pro Max' : 'Pro'} — лимиты и модели выше.` : ''}`;
+  const l = level(u);
+  refreshFreeTokens(u);
+  return `Токены закончились. Бесплатные ${DAILY_FREE_TOKENS} токенов обновятся через ${left(Math.max(0, u.freeTokAt + TOKEN_WINDOW_MS - Date.now()))}. Пополните баланс или получите токены у администратора.`;
 };
 
 // Пользователь нажал «стоп» на плашке генерации (Bot API 10.3+: update.stopped_message_generation)
@@ -1107,7 +1108,8 @@ bot.command('stats', (c) => { // только админ
 bot.command('new', (c) => { const u = U(c.from.id); dropMedia(c.from.id, u.h); u.h = []; u.doc = null; save(); return c.reply('Начали с чистого листа 🐰'); });
 bot.command('balance', (c) => {
   const u = U(c.from.id), l = level(u), use = usage(u);
-  return c.reply(`Тариф: ${planLine(u)}\nСообщений: ${use.n} из ${LIMITS[l]}${use.s ? ' · обновится ' + left(resetIn(u)) : ''}\nТокены: ${fmt(u.tok)}`, { reply_markup: webKb('Пополнить / Pro') });
+  refreshFreeTokens(u);
+  return c.reply(`Тариф: ${planLine(u)}\nСообщений: ${use.n} из ${LIMITS[l]}${use.s ? ' · обновится ' + left(resetIn(u)) : ''}\nТокены: ${fmt(tokenBalance(u))} (бесплатно: ${fmt(u.freeTok)}, выдано/куплено: ${fmt(u.tok)})`, { reply_markup: webKb('Пополнить / Pro') });
 });
 bot.command('memory', (c) => {
   const u = U(c.from.id);
