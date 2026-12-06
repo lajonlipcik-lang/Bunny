@@ -811,7 +811,7 @@ function cAtt(){var o=$('#catt');if(!o)return;o.style.display=CHT.att.length?'fl
 function cAdd(files){Array.prototype.reduce.call(files,function(p,f){return p.then(function(){if(CHT.att.length>=4){toast('Не больше 4 файлов');return}if(f.size>(/^video/.test(f.type)?2e8:3e7)){toast('Файл слишком большой');return}return cFile(f).then(function(a){CHT.att.push(a);cAtt()},function(){toast('Не удалось прочитать файл')})})},Promise.resolve())}
 document.addEventListener('click',function(e){if(e.target.closest('[data-clip]')){var i=$('#cfile');i&&i.click();return}var d=e.target.closest('[data-adel]');if(d){CHT.att.splice(+d.dataset.adel,1);cAtt()}});
 document.addEventListener('change',function(e){if(e.target.id=='cfile'){var fs=e.target.files;cAdd(fs);setTimeout(function(){e.target.value=''},0)}});
-var CE={402:'Лимит сообщений исчерпан — он обновится автоматически. Или оформите Bunny Pro',413:'Файл слишком большой',429:'Bunny ещё отвечает, подождите секунду',400:'Не удалось отправить сообщение',502:'Сервис ответа временно недоступен, попробуйте ещё раз'};
+var CE={402:'Недостаточно токенов 🐰 Пополните баланс или дождитесь ежедневного начисления. Запрос не отправлен ИИ.',413:'Файл слишком большой',429:'Bunny ещё отвечает, подождите секунду',400:'Не удалось отправить сообщение',502:'Сервис ответа временно недоступен, попробуйте ещё раз'};
 function cDown(){window.scrollTo(0,document.body.scrollHeight)}
 function cUp(){var b=$('#csend');if(b)b.classList.toggle('stop',!!CHT.busy)}
 function cFmt(n){return n<60?n+'с':Math.floor(n/60)+'м '+('0'+n%60).slice(-2)+'с'}
