@@ -154,9 +154,13 @@ if (!storedUsers.length && LEGACY_SOURCE) {
   console.log('SQLite: перенесено пользователей из data.json:', Object.keys(db).length);
 }
 const upsertUser = sql.prepare('INSERT INTO users (telegram_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(telegram_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at');
+const getStoredUser = sql.prepare('SELECT data FROM users WHERE telegram_id = ?');
 const persistAll = sql.transaction(() => {
   const now = Date.now();
-  for (const [id, value] of Object.entries(db)) upsertUser.run(String(id), JSON.stringify(value), now);
+  for (const [id, value] of Object.entries(db)) {
+    const key = String(id), data = JSON.stringify(value);
+    if (getStoredUser.get(key)?.data !== data) upsertUser.run(key, data, now);
+  }
 });
 let saveTimer;
 const flush = () => {
@@ -196,10 +200,11 @@ async function syncSupabase() {
       remote.push(...page);
       if (page.length < 1000) break;
     }
-    const localRows = sql.prepare('SELECT telegram_id, data, updated_at FROM users').all();
-    const local = new Map(localRows.map((row) => [String(row.telegram_id), row]));
+    const remoteById = new Map(remote.map((row) => [String(row.telegram_id), row]));
+    const localBeforeMerge = new Map(sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
+      .map((row) => [String(row.telegram_id), row]));
     for (const row of remote) {
-      const id = String(row.telegram_id), localRow = local.get(id);
+      const id = String(row.telegram_id), localRow = localBeforeMerge.get(id);
       const remoteAt = Date.parse(row.updated_at) || 0;
       if (!localRow || remoteAt > localRow.updated_at) {
         if (row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)) {
@@ -208,9 +213,16 @@ async function syncSupabase() {
         }
       }
     }
-    const rows = Object.entries(db).map(([telegram_id, payload]) => ({
-      telegram_id, payload, updated_at: new Date(Date.now()).toISOString(),
-    }));
+    const rows = sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
+      .filter((row) => {
+        const remoteRow = remoteById.get(String(row.telegram_id));
+        return !remoteRow || row.updated_at >= (Date.parse(remoteRow.updated_at) || 0);
+      })
+      .map((row) => ({
+        telegram_id: row.telegram_id,
+        payload: JSON.parse(row.data),
+        updated_at: new Date(row.updated_at).toISOString(),
+      }));
     for (let i = 0; i < rows.length; i += 200) {
       await supaFetch('bunny_user_state?on_conflict=telegram_id', {
         method: 'POST',
