@@ -15,6 +15,7 @@ const __dir = path.dirname(fileURLToPath(import.meta.url));
 const {
   BOT_TOKEN, WEBAPP_URL, LLM_KEY, OPENROUTER_KEY, OPENAI_KEY, DEEPSEEK_KEY, GROQ_KEY, GEMINI_KEY,
   CG_KEY, TAVILY_KEY, ADMIN_ID, SUPPORT_CONTACT, BOT_USERNAME,
+  SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY,
   LLM_URL = 'https://api.openai.com/v1/chat/completions',
   MODEL_MAP, CHAIN_FREE, CHAIN_PRO, CHAIN_MAX,
   FREE_LIMIT = '100', FREE_RESET_HOURS = '48', PRO_LIMIT = '600', MAX_LIMIT = '3000',
@@ -153,15 +154,89 @@ if (!storedUsers.length && LEGACY_SOURCE) {
   console.log('SQLite: перенесено пользователей из data.json:', Object.keys(db).length);
 }
 const upsertUser = sql.prepare('INSERT INTO users (telegram_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(telegram_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at');
+const getStoredUser = sql.prepare('SELECT data FROM users WHERE telegram_id = ?');
 const persistAll = sql.transaction(() => {
   const now = Date.now();
-  for (const [id, value] of Object.entries(db)) upsertUser.run(String(id), JSON.stringify(value), now);
+  for (const [id, value] of Object.entries(db)) {
+    const key = String(id), data = JSON.stringify(value);
+    if (getStoredUser.get(key)?.data !== data) upsertUser.run(key, data, now);
+  }
 });
 let saveTimer;
 const flush = () => {
-  try { persistAll(); }
-  catch (e) { console.error('SQLite save:', e.message); }
+  try {
+    persistAll();
+    if (supaEnabled) void syncSupabase();
+  } catch (e) { console.error('SQLite save:', e.message); }
 };
+const SUPA_URL = String(SUPABASE_URL || '').replace(/\/$/, '');
+const SUPA_KEY = SUPABASE_SECRET_KEY || SUPABASE_SERVICE_ROLE_KEY || '';
+let supaSyncChain = Promise.resolve();
+const supaEnabled = Boolean(SUPA_URL && SUPA_KEY);
+async function supaFetch(pathname, options = {}) {
+  if (!supaEnabled) throw new Error('Supabase is not configured');
+  const response = await fetch(SUPA_URL + '/rest/v1/' + pathname, {
+    ...options,
+    headers: {
+      apikey: SUPA_KEY,
+      ...(SUPA_KEY.startsWith('eyJ') ? { Authorization: 'Bearer ' + SUPA_KEY } : {}),
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error('Supabase HTTP ' + response.status + ': ' + (await response.text()).slice(0, 300));
+  return response;
+}
+async function syncSupabase() {
+  if (!supaEnabled) return;
+  const run = async () => {
+    const remote = [];
+    for (let offset = 0; ; offset += 1000) {
+      const response = await supaFetch('bunny_user_state?select=telegram_id,payload,updated_at&order=telegram_id.asc', {
+        headers: { Range: offset + '-' + (offset + 999), 'Range-Unit': 'items' },
+      });
+      const page = await response.json();
+      remote.push(...page);
+      if (page.length < 1000) break;
+    }
+    const remoteById = new Map(remote.map((row) => [String(row.telegram_id), row]));
+    const localBeforeMerge = new Map(sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
+      .map((row) => [String(row.telegram_id), row]));
+    for (const row of remote) {
+      const id = String(row.telegram_id), localRow = localBeforeMerge.get(id);
+      const remoteAt = Date.parse(row.updated_at) || 0;
+      if (!localRow || remoteAt > localRow.updated_at) {
+        if (row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)) {
+          db[id] = row.payload;
+          upsertUser.run(id, JSON.stringify(row.payload), remoteAt || Date.now());
+        }
+      }
+    }
+    const rows = sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
+      .filter((row) => {
+        const remoteRow = remoteById.get(String(row.telegram_id));
+        return !remoteRow || row.updated_at > (Date.parse(remoteRow.updated_at) || 0);
+      })
+      .map((row) => ({
+        telegram_id: row.telegram_id,
+        payload: JSON.parse(row.data),
+        updated_at: new Date(row.updated_at).toISOString(),
+      }));
+    for (let i = 0; i < rows.length; i += 200) {
+      await supaFetch('bunny_user_state?on_conflict=telegram_id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(rows.slice(i, i + 200)),
+      });
+    }
+    console.log('Supabase sync: synchronized users:', rows.length);
+  };
+  supaSyncChain = supaSyncChain.then(run).catch((e) => {
+    console.error('Supabase sync:', e.message);
+  });
+  return supaSyncChain;
+}
 const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 400); };
 let shuttingDown = false;
 let httpServer;
@@ -181,6 +256,7 @@ async function shutdown(sig) {
     httpServer.closeIdleConnections?.();
   });
   flush();
+  if (supaEnabled) await Promise.race([supaSyncChain, new Promise((resolve) => setTimeout(resolve, 5000))]);
   try { sql.pragma('wal_checkpoint(TRUNCATE)'); sql.close(); }
   catch (e) { console.error('SQLite close:', e.message); }
   process.exit(0);
@@ -1011,6 +1087,8 @@ dailyTimer = setInterval(async () => {
 }, 30000);
 
 // ======================= ЗАПУСК =======================
+if (supaEnabled) await syncSupabase();
+else console.warn('Supabase sync disabled: set SUPABASE_URL and SUPABASE_SECRET_KEY (server-only). SQLite remains active.');
 execFile(FFMPEG_PATH, ['-version'], { timeout: 5000 }, (e, stdout) => {
   if (e) console.error('FFmpeg не найден. Проверьте nixpacks.toml и FFMPEG_PATH:', e.message);
   else console.log('FFmpeg ready:', String(stdout).split('\n')[0]);

@@ -6,7 +6,8 @@
 - `bunny-server.js` — весь сервер (бот на grammy + API на express).
 - `index.html` — мини-апп в текущей корневой структуре (также поддерживается `public/index.html`). `bunny.svg` — логотип.
 - `package.json` (express 4, grammy, mammoth, pdf-parse 1.1.1 и better-sqlite3), `railway.json`, `nixpacks.toml` (ставит ffmpeg и инструменты сборки SQLite), `env.example.txt`, `.gitignore`.
-- Данные пользователей хранятся в SQLite (`/data/bunny.sqlite`); старый `data.json` и связанные медиа автоматически переносятся в SQLite/новую папку media; JSON сохраняется как `data.json.migrated*.bak`.
+- Локальная SQLite (`/data/bunny.sqlite`) остаётся резервной копией и fallback. При заданных `SUPABASE_URL` + `SUPABASE_SECRET_KEY` Bunny синхронизирует полное состояние каждого Telegram-пользователя с `public.bunny_user_state` в Supabase; при старте сравнивает `updated_at` и сохраняет более свежую запись. История, профиль, настройки, память, лимиты, баланс и подписка входят в payload. Старый `data.json` автоматически переносится в SQLite; медиа остаются на Railway Volume.
+- Supabase подключается только на сервере. Секретный ключ нельзя помещать в Mini App, `index.html`, публичные переменные или GitHub.
 
 ## Деплой на Railway (по шагам)
 1. Залей папку в GitHub-репозиторий → Railway → **New Project → Deploy from GitHub repo**.
@@ -18,6 +19,7 @@
 7. В Variables добавь `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`, чтобы при деплое сервер получил время завершить запросы и закрыть SQLite корректно.
 8. BotFather: `/setdomain` → домен; для режима `@бот` в любом чате: `/setinline` и `/setinlinefeedback` → Enabled.
 9. Свой Telegram id в `ADMIN_ID` — тогда работают `/stats` и алерты «все модели упали».
+10. Для облачной синхронизации добавь в Railway Variables `SUPABASE_URL` и `SUPABASE_SECRET_KEY` (или legacy `SUPABASE_SERVICE_ROLE_KEY`). Убедись, что `public` включена в Exposed schemas / Data API settings проекта Supabase; таблица `bunny_user_state` уже создана с RLS и доступом только `service_role`. Затем Redeploy и проверь лог `Supabase sync: synchronized users: ...`.
 
 ## Автопереключение моделей (`callLLM`, `llmStream`)
 - У каждой модели из приложения своя **цепочка** `провайдер:модель`: сначала её собственная, затем запасные того же уровня, затем более простых уровней, затем аварийный список. Провайдеры: openrouter, openai, deepseek, groq, gemini (нужен ключ хотя бы одного; чем больше ключей, тем надёжнее).
@@ -58,6 +60,6 @@
 
 ## Ограничения (сообщи владельцу)
 - Платежи Stars и генерация фото/видео: оплата работает, **самой генерации нет**.
-- SQLite — основное хранилище; на Railway обязателен Volume `/data`. Для нескольких реплик/высокой нагрузки потребуется внешняя PostgreSQL. Встроенное ограничение на одну реплику важно из-за Long Polling.
+- Без Supabase SQLite остаётся основным локальным хранилищем, и на Railway обязателен Volume `/data`. При подключённом Supabase данные синхронизируются в облако, SQLite сохраняется как локальная копия/fallback. Long Polling по-прежнему требует одну реплику.
 - Видео анализируется по 4 кадрам, без звука. Альбомы фото в боте — отдельными сообщениями.
 - Серверную часть я проверял на заглушках (цепочка фолбэков, лимиты, сброс окна). С настоящими Telegram, OpenRouter и Railway не запускал.
