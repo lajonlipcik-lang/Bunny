@@ -637,7 +637,7 @@ HYPE:['#97fce4',T('H',22,'#072723')],NOT:['#16161a',T('N',22)],USDT:['#26a17b',T
 TSMx:['#e60012',T('TSMC',11)],MSTRx:['#fa6e00',T('MSTR',11)],MDTx:['#0033a0',T('MDT',12)],SNDKx:['#e2001a',T('SNDK',11)],BTGOx:['#0a6cff',T('BTGO',11)],BTBTx:['#3a6df0',T('BTBT',11)],
 SPYx:['#0f4c99',T('SPDR',11)],QQQx:['#0a5a9c',T('QQQ',12)],VTIx:['#96151d',T('VTI',13)],IWMx:['#16161a',T('IWM',12)],SLVx:['#8f9bab',T('Ag',17)],PALLx:['#6b7684',T('Pd',17)]};
 function mkLg(d,c){var u=d[8]||(MKW[d[1]]?'https://www.google.com/s2/favicons?domain='+MKW[d[1]]+'&sz=128':''),v=MKI[d[1]];return '<span class="mka'+(c?' '+c:'')+'" style="--h:'+d[7]+'">'+(v?'<svg class="mki" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="'+v[0]+'"/><g fill="#fff">'+v[1]+'</g></svg>':d[1].replace(/x$/,''))+(u?'<img src="'+u+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()"'+(d[8]?'':' class="fv"')+'>':'')+'</span>'}
-function mkJ(u,cb){var c=MKS.cache;if(c[u])return cb(c[u]);cg(u).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){c[u]=j;cb(j)}).catch(function(e){cb(null);if(e&&e.status===0)netErr(e)})}
+function mkJ(u,cb){var c=MKS.cache;if(c[u])return cb(c[u]);function load(n){cg(u).then(function(r){if(!r.ok)throw{status:r.status};return r.json()}).then(function(j){c[u]=j;cb(j)}).catch(function(e){var st=e&&e.status;if(n<2&&(st===0||st===408||st===429||st>=500)){setTimeout(function(){load(n+1)},650*(n+1));return}cb(null);if(st===0)netErr(e)})}load(0)}
 function mkc(v,r){if(v==null)return '—';var u=v>=1e12?[1e12,' трлн']:v>=1e9?[1e9,' млрд']:v>=1e6?[1e6,' млн']:[1,''];return (u[0]>1?(v/u[0]).toFixed(2).replace('.',','):fmt(Math.round(v)))+u[1]+(r?' ₽':'')}
 function mkAsUi(){Array.prototype.forEach.call(document.querySelectorAll('[data-mp]'),function(x){x.classList.toggle('on',+x.dataset.mp==MKS.pi)});var b=$('[data-mcd]');if(b)b.classList.toggle('on',!!MKS.candle)}
 function mkDraw(a,cd){var el=$('#mkch');if(!el)return;if(!a||a.length<2){el.innerHTML='<div class="mut chE">Не удалось загрузить график.<br>Попробуйте позже</div>';return}
@@ -741,9 +741,9 @@ window.addEventListener('online',function(){if(S.err=='offline')errClear()});
 /* реальные ошибки */
 var NE=0,MAINT={on:false},STATUS_URL='';
 function errFor(st){return st===0?'offline':ER[st]?st:st>=500?500:st>=400?400:500}
-function bf(u,h){var c=window.AbortController?new AbortController():0,t=c&&setTimeout(function(){c.abort()},12000);return fetch(u,c?{signal:c.signal,headers:h}:{headers:h}).then(function(r){clearTimeout(t);if(!r.ok)throw{status:r.status};return r},function(e){clearTimeout(t);throw{status:e&&e.name=='AbortError'?408:navigator.onLine===false?0:503}})}
+function bf(u,h,ms){var c=window.AbortController?new AbortController():0,t=c&&setTimeout(function(){c.abort()},ms||12000);return fetch(u,c?{signal:c.signal,headers:h}:{headers:h}).then(function(r){clearTimeout(t);if(!r.ok)throw{status:r.status};return r},function(e){clearTimeout(t);throw{status:e&&e.name=='AbortError'?408:navigator.onLine===false?0:503}})}
 /* рынок: с сервером ходим через него (/api/cg), без сервера — напрямую */
-function cg(p){return API?bf(API+'/api/cg'+p,apiH()):bf('https://api.coingecko.com/api/v3'+p)}
+function cg(p){return API?bf(API+'/api/cg'+p,apiH(),30000):bf('https://api.coingecko.com/api/v3'+p,null,30000)}
 function netErr(e){var st=e&&e.status;if(st===undefined||S.err)return;if(st!==0){if(Date.now()-NE<300000)return;NE=Date.now()}showErr(errFor(st))}
 function chkMaint(cb){if(!STATUS_URL)return cb&&cb(MAINT.on);bf(STATUS_URL+(STATUS_URL.indexOf('?')>-1?'&':'?')+'t='+Date.now()).then(function(r){return r.json()}).then(function(j){MAINT.on=!!(j&&j.maintenance);cb&&cb(MAINT.on)}).catch(function(){cb&&cb(MAINT.on)})}
 function maintTick(){chkMaint(function(on){if(on&&S.err!='maintenance')showErr('maintenance');else if(!on&&S.err=='maintenance')errClear()})}
