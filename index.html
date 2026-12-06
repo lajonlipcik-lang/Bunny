@@ -207,6 +207,17 @@ body.nonav nav{display:none}
 .chip{flex:none;padding:8px 14px;border-radius:18px;background:var(--card);color:var(--mut);font-weight:600;font-size:14px;transition:background .25s,color .25s}.chip.on{background:var(--btn);color:#fff}
 .toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:60;width:max-content;max-width:calc(100% - 40px);padding:12px 18px;border-radius:18px;background:rgba(28,38,72,.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#fff;font-size:14px;font-weight:500;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.4);animation:tin .3s both cubic-bezier(.2,1.2,.4,1)}
 .toast.out{opacity:0;transition:opacity .3s}@keyframes tin{from{opacity:0;transform:translate(-50%,12px)}}
+.token-gift{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:120;width:min(310px,calc(100% - 48px));padding:24px 20px 22px;border:1px solid rgba(255,255,255,.2);border-radius:26px;background:linear-gradient(145deg,rgba(38,52,94,.97),rgba(18,25,53,.98));color:#fff;text-align:center;box-shadow:0 20px 70px rgba(0,0,0,.48),inset 0 1px rgba(255,255,255,.15);backdrop-filter:blur(22px);animation:gift-in .55s cubic-bezier(.16,1.35,.4,1) both}
+.token-gift:before,.token-gift:after{content:"✦  ·  ✧  ·  ✦";position:absolute;left:0;right:0;color:#ffe49a;letter-spacing:13px;font-size:13px;animation:gift-spark 1.8s ease-in-out infinite alternate}
+.token-gift:before{top:12px}.token-gift:after{bottom:12px;animation-delay:.4s}
+.gift-coin{width:76px;height:76px;margin:8px auto 14px;border-radius:50%;display:grid;place-items:center;font-size:38px;color:#fff4c6;background:radial-gradient(circle at 35% 28%,#fff3bd,#e8ad42 48%,#9c5c17 78%);border:3px solid #ffe8a1;box-shadow:0 0 0 8px rgba(255,208,106,.12),0 0 34px rgba(255,190,75,.45);animation:coin-pop .8s cubic-bezier(.16,1.5,.4,1) both,gift-glow 1.8s ease-in-out .8s infinite alternate}
+.gift-title{font-size:19px;font-weight:800;letter-spacing:-.3px}.gift-amount{margin:7px 0 5px;font-size:30px;font-weight:900;color:#ffdf8a;text-shadow:0 2px 18px rgba(255,193,76,.28)}.gift-caption{font-size:13px;line-height:1.45;color:rgba(255,255,255,.78)}
+@keyframes gift-in{from{opacity:0;transform:translate(-50%,-43%) scale(.78)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+@keyframes coin-pop{0%{transform:rotateY(90deg) scale(.35)}70%{transform:rotateY(-12deg) scale(1.12)}100%{transform:rotateY(0) scale(1)}}
+@keyframes gift-glow{from{filter:brightness(1);transform:translateY(0)}to{filter:brightness(1.16);transform:translateY(-3px)}}
+@keyframes gift-spark{from{opacity:.35;transform:scale(.88)}to{opacity:1;transform:scale(1.06)}}
+@media(prefers-reduced-motion:reduce){.token-gift,.gift-coin,.token-gift:before,.token-gift:after{animation:none!important}}
+
 /* liquid glass + motion */
 :root{--gl1:rgba(255,255,255,.075);--gl2:rgba(255,255,255,.03);--ghl:rgba(255,255,255,.16)}
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--gl1:rgba(255,255,255,.82);--gl2:rgba(255,255,255,.58);--ghl:rgba(255,255,255,.95)}}
@@ -756,7 +767,10 @@ if(MAINT.on)S.err='maintenance';
 
 /* чат с Bunny и синхронизация с ботом */
 var API=window.BUNNY_API||'',CHT={m:[],att:[],busy:0,ctl:null},botTm=0;
-function pullMe(){if(!API||!tgw||!tgw.initData)return Promise.resolve();return fetch(API+'/api/me?ts='+Date.now(),{headers:apiH(),cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('me '+r.status);return r.json()}).then(function(d){var next=Math.max(0,Number(d&&d.tok)||0);if(next!==S.tok){S.tok=next;if(!S.sub&&!S.err)render(1)}return d}).catch(function(){})}
+var tokenGiftQueue=[],tokenGiftShowing=false;
+function showTokenGift(n){var box=document.createElement('div');box.className='token-gift';box.setAttribute('role','status');box.setAttribute('aria-live','polite');box.innerHTML='<div class="gift-coin">✦</div><div class="gift-title">Подарок от Bunny!</div><div class="gift-amount"></div><div class="gift-caption">Администратор пополнил ваш баланс.<br>Пользуйтесь с удовольствием 🐰</div>';box.querySelector('.gift-amount').textContent='+'+Number(n).toLocaleString('ru-RU')+' токенов';document.body.appendChild(box);setTimeout(function(){box.style.transition='opacity .35s,transform .35s';box.style.opacity='0';box.style.transform='translate(-50%,-56%) scale(.94)';setTimeout(function(){box.remove();tokenGiftShowing=false;playTokenGift()},380)},3600)}
+function playTokenGift(){if(tokenGiftShowing||!tokenGiftQueue.length)return;tokenGiftShowing=true;showTokenGift(tokenGiftQueue.shift())}
+function pullMe(){if(!API||!tgw||!tgw.initData)return Promise.resolve();return fetch(API+'/api/me?ts='+Date.now(),{headers:apiH(),cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('me '+r.status);return r.json()}).then(function(d){var next=Math.max(0,Number(d&&d.tok)||0);if(next!==S.tok){S.tok=next;if(!S.sub&&!S.err)render(1)}if(Array.isArray(d.tokenNotices)&&d.tokenNotices.length){d.tokenNotices.forEach(function(x){var n=Number(x&&x.amount);if(n>0)tokenGiftQueue.push(n)});playTokenGift()}return d}).catch(function(){})}
 if(API){maintTick();checkAccess();pullMe();setInterval(function(){if(!document.hidden){maintTick();checkAccess();pullMe()}},15000)}
 function BURST(){var p=[],i,a,r;for(i=0;i<18;i++){a=i*Math.PI/9;r=i%2?9.2:12.6;p.push((15+r*Math.cos(a)).toFixed(1)+','+(16+r*Math.sin(a)).toFixed(1))}return p.join(' ')}
 var TKI='<svg class="tki" viewBox="22 18 176 168"><use href="#bunny"/></svg>';
