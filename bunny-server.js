@@ -1,4 +1,4 @@
-// Bunny 🐰 — Telegram-бот + API мини-аппа. Node 18+.
+// Bunny 🐰 — Telegram-бот + API мини-аппа. Node 20+.
 // Один «мозг» на бота и мини-апп: общая история, настройки, память, баланс и подписка.
 // Запуск: npm i && node --env-file=.env bunny-server.js   (см. HANDOFF.md)
 import { Bot, InlineKeyboard } from 'grammy';
