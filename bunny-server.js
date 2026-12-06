@@ -42,11 +42,11 @@ const parseChain = (s) => String(s || '').split(',').map((x) => x.trim()).filter
   .map((x) => ({ p: x.slice(0, x.indexOf(':')).trim().toLowerCase(), id: x.slice(x.indexOf(':') + 1).trim() }))
   .filter((c) => c.id && PROVIDERS[c.p]?.key);
 const TIER = [ // запасные цепочки по уровням (переопределяются CHAIN_FREE / CHAIN_PRO / CHAIN_MAX)
-  CHAIN_FREE || 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat,gemini:gemini-2.5-flash,openai:gpt-4o-mini,groq:llama-3.3-70b-versatile,openrouter:openai/gpt-5.4-mini',
+  CHAIN_FREE || 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat,gemini:gemini-2.5-flash,openai:gpt-4o-mini,groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,groq:llama-3.1-8b-instant,groq:llama-3.3-70b-versatile,openrouter:openai/gpt-5.4-mini',
   CHAIN_PRO || 'openrouter:anthropic/claude-sonnet-5.5,openrouter:openai/gpt-6-sol,openrouter:deepseek/deepseek-v4-pro,openai:gpt-4o,gemini:gemini-2.5-flash',
   CHAIN_MAX || 'openrouter:anthropic/claude-opus-5.5,openrouter:openai/gpt-6-astra,openrouter:anthropic/claude-sonnet-5.5,openai:gpt-4o',
 ].map(parseChain);
-const LAST_RESORT = parseChain('openai:gpt-4o-mini,openrouter:openai/gpt-5.4-mini,gemini:gemini-2.5-flash,deepseek:deepseek-chat,groq:llama-3.3-70b-versatile');
+const LAST_RESORT = parseChain('openai:gpt-4o-mini,openrouter:openai/gpt-5.4-mini,gemini:gemini-2.5-flash,deepseek:deepseek-chat,groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,groq:llama-3.1-8b-instant,groq:llama-3.3-70b-versatile');
 // Любимая модель для каждой модели из приложения (id уточняйте у провайдера или через MODEL_MAP='{"Claude Sonnet 5.5":"openrouter:anthropic/claude-sonnet-5.5"}')
 const PREFERRED = {
   'DeepSeek V4.1 Flash': 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat',
