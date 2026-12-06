@@ -170,13 +170,13 @@ let saveTimer;
 const flush = () => {
   try {
     const changed = persistAll();
-    if (supaEnabled && (changed.length || !supaInitialSyncComplete)) void syncSupabase(changed);
+    if (supaEnabled && (changed.length || !supaInitialSyncAttempted)) void syncSupabase(changed);
   } catch (e) { console.error('SQLite save:', e.message); }
 };
 const SUPA_URL = String(SUPABASE_URL || '').replace(/\/$/, '');
 const SUPA_KEY = SUPABASE_SECRET_KEY || SUPABASE_SERVICE_ROLE_KEY || '';
 let supaSyncChain = Promise.resolve();
-let supaInitialSyncComplete = false;
+let supaInitialSyncAttempted = false;
 const supaEnabled = Boolean(SUPA_URL && SUPA_KEY);
 async function supaFetch(pathname, options = {}) {
   if (!supaEnabled) throw new Error('Supabase is not configured');
@@ -197,7 +197,9 @@ async function syncSupabase(changedIds = []) {
   if (!supaEnabled) return;
   const run = async () => {
     let rows;
-    if (!supaInitialSyncComplete) {
+    const initialPull = !supaInitialSyncAttempted;
+    supaInitialSyncAttempted = true;
+    if (initialPull) {
       const remote = [];
       for (let offset = 0; ; offset += 1000) {
         const response = await supaFetch('bunny_user_state?select=telegram_id,payload,updated_at&order=telegram_id.asc', {
@@ -248,7 +250,6 @@ async function syncSupabase(changedIds = []) {
         body: JSON.stringify(rows.slice(i, i + 20)),
       });
     }
-    supaInitialSyncComplete = true;
     console.log('Supabase sync: synchronized changed users:', rows.length);
   };
   supaSyncChain = supaSyncChain.then(run).catch((e) => {
