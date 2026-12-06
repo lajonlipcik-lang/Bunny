@@ -91,7 +91,10 @@ try {
   const giftedFlush = serverSource.lastIndexOf('flush();', giftedLog);
   assert.ok(giftedFlush >= 0 && giftedSync > giftedFlush && giftedLog > giftedSync, 'Admin gifted subscriptions must flush and wait for Supabase sync before confirmation');
   assert.match(appHtml, /bunny-public-notice/);
-  assert.match(appHtml, /bunny-notice-mark/);
+  assert.match(appHtml, /bunny-notice-mascot/);
+  assert.match(appHtml, /notice-helmet/);
+  assert.match(appHtml, /BUN\(\)\.replace/);
+  assert.match(appHtml, /bunnyNoticeFloat/);
   assert.match(appHtml, /ИНФОРМАЦИЯ О BUNNY/);
   assert.match(appHtml, /backdrop-filter:blur\(18px\)/);
   assert.match(appHtml, /font:700 13px\/1\.35 Onest/);
