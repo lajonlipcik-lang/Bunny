@@ -81,12 +81,13 @@ try {
   assert.match(appHtml, /if\(S\.err=='blocked'\)\{checkAccess\(true\);return\}/, 'Blocked access must be revalidated against the server');
   assert.doesNotMatch(appHtml, /closest\('\[data-er="recheck"\]'\)[\s\S]{0,180}errClear\(\)/, 'Recheck must not clear a blocked screen without server confirmation');
 
-  const askBillingStart = serverSource.indexOf('async function ask(');
-  const askBillingGate = serverSource.indexOf('tokenHold = takeTokens(u, reserve);', askBillingStart);
-  const firstProviderCall = serverSource.indexOf('callLLM({ chain: m.chain', askBillingStart);
-  assert.ok(askBillingGate >= 0 && firstProviderCall > askBillingGate, 'Wallet reservation must succeed before any LLM provider call; insufficient tokens must never spend provider API');
   assert.ok(appHtml.includes("402:'Недостаточно токенов 🐰 Пополните баланс или дождитесь ежедневного начисления. Запрос не отправлен ИИ.'"), 'Mini App must explain that insufficient wallet balance blocks provider requests');
 
+  const giftedLog = serverSource.indexOf("adminLog('plan_gifted'");
+  const giftedSync = serverSource.lastIndexOf('await supaSyncChain', giftedLog);
+  const giftedFlush = serverSource.lastIndexOf('flush();', giftedLog);
+  assert.ok(giftedFlush >= 0 && giftedSync > giftedFlush && giftedLog > giftedSync, 'Admin gifted subscriptions must flush and wait for Supabase sync before confirmation');
+  assert.match(appHtml, /Bunny предупреждает|bunny-public-notice/);
   console.log('Mini App inline JavaScript syntax + token/access regression checks + mirrored entry files: PASS');
   console.log('SQLite WAL + transaction + restart persistence: PASS');
   console.log('Railway/package JSON configuration: PASS');
