@@ -856,7 +856,7 @@ app.patch('/api/admin/users/:id', (q, r) => {
   if (body.planLevel !== undefined || body.planUntil !== undefined) {
     const lvl = Number(body.planLevel ?? u.plan?.lvl ?? 0), until = Number(body.planUntil ?? u.plan?.until ?? 0);
     if (![0,1,2].includes(lvl) || !Number.isSafeInteger(until) || until < 0) return r.status(400).json({ error: 'invalid_plan' });
-    u.plan = { ...(u.plan || {}), lvl, until, sub: false };
+    u.plan = { ...(u.plan || {}), lvl, until, sub: false, source: 'admin_manual', updatedAt: Math.max(Date.now(), Number(u.plan?.updatedAt) || 0) + 1 };
   }
   if (body.blocked !== undefined) { u.blocked = Boolean(body.blocked); if (u.blocked) u.blockReason = String(body.blockReason || 'Подозрительная активность, требующая дополнительной проверки безопасности.').trim().slice(0, 300); else delete u.blockReason; }
   save(); adminLog('user_updated', { id, tokens: u.tok, blocked: Boolean(u.blocked), plan: u.plan });
@@ -882,6 +882,9 @@ app.post('/api/admin/users/:id/gift-plan', async (q, r) => {
   const notice = { id: crypto.randomUUID(), level: tier, days, until, at: now };
   u.planNotices ||= []; u.planNotices.push(notice); if (u.planNotices.length > 20) u.planNotices.shift();
   save();
+  // Persist the gifted entitlement and its Mini App notice immediately, including cloud sync.
+  flush();
+  if (supaEnabled) await supaSyncChain;
   adminLog('plan_gifted', { id, level: tier, days, until });
   try {
     await bot.api.sendMessage(Number(id), '🎁 Bunny решил сделать тебе подарок!\n\nТебе подарена подписка ' + PLANS[tier - 1].name + ' на ' + days + ' дней.\nДействует до ' + dateRu(until) + '.\n\nПриятного пользования! 🐰', { reply_markup: webKb() });
