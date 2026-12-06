@@ -31,6 +31,10 @@ try {
   JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
   // Catch syntax errors in the actual Mini App script (server-only checks miss these).
+  const serverSource = fs.readFileSync(new URL('../bunny-server.js', import.meta.url), 'utf8');
+  assert.match(serverSource, /function asksModelIdentity\(text\)/, 'Server must recognize questions about selected Bunny mode and API');
+  assert.match(serverSource, /function selectedModelReply\(selectedName, question\)/, 'Identity replies must be based on the selected Mini App mode');
+  assert.doesNotMatch(serverSource, /runtimeIdentityReply|PROVIDER_LABELS|asksRuntimeIdentity/, 'Internal provider/backend identity must not be exposed by identity replies');
   const appHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const publicHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.equal(publicHtml, appHtml, 'Root and public Mini App entry files must be identical');
