@@ -73,15 +73,22 @@ try {
   adminScripts.forEach((code, index) => new vm.Script(code, { filename: `admin-inline-${index + 1}.js` }));
 
 
-  assert.ok(appHtml.includes("fmt(S.tok)+'</div><div class=\"s\">токенов на балансе"), 'Top-up screen must render the live combined token balance, not a hardcoded zero');
+  assert.match(appHtml, /function tokenLabel\(\)\{return S\.pro&&S\.planUntil>Date\.now\(\)\?'∞':fmt\(S\.tok\)\}/, 'Active subscriptions must display infinite tokens without destroying the stored wallet balance');
+  assert.match(appHtml, /function subQuotaH\(\)[\s\S]*?Лимит на 5 часов/, 'Mini App must display the active subscription five-hour quota');
   assert.match(appHtml, /fetch\(API\+'\/api\/pay\/invoice'[\s\S]*?kind:'pack',i:index/, 'Mini App pack purchase must request a server-created invoice');
   assert.match(appHtml, /tgw\.openInvoice\(d\.link[\s\S]*?confirmPackBalance\(before,8\)/, 'Paid invoice must refresh the wallet until the server confirms credited tokens');
+  assert.match(serverSource, /const SUBSCRIPTION_WINDOW_MS = 5 \* 3600e3/, 'Subscriptions must use a rolling five-hour usage window');
+  assert.match(serverSource, /SUBSCRIPTION_LIMITS = \{ 1: 100, 2: 500 \}/, 'Pro and Pro Max must have separate five-hour quotas');
+  assert.match(serverSource, /if \(lvl\) subHold = holdSubscriptionUsage\(u, reserve\)/, 'Subscribed requests must use quota instead of wallet tokens');
+  assert.match(serverSource, /if \(level\(planUser\)\) return r\.status\(409\)/, 'Server must reject duplicate purchases while a subscription is active');
+  assert.match(serverSource, /const activePlan = x\?\.kind === 'pl' && level\(U\(q\.from\.id\)\) > 0/, 'Telegram pre-checkout must reject a second active subscription');
+  assert.match(serverSource, /subLimit: lvl \? subscriptionQuota\(u\)\.limit/, 'API must expose the five-hour quota to the Mini App');
   assert.match(serverSource, /app\.post\('\/api\/pay\/invoice', auth[\s\S]*?createInvoiceLink/, 'Server must expose the authenticated Telegram Stars invoice endpoint');
   assert.match(serverSource, /bot\.on\('message:successful_payment'[\s\S]*?credit\(u, x\.p\.tok, 'pack'/, 'Successful pack payment must credit tokens server-side');
   assert.match(appHtml, /if\(S\.err=='blocked'\)\{checkAccess\(true\);return\}/, 'Blocked access must be revalidated against the server');
   assert.doesNotMatch(appHtml, /closest\('\[data-er="recheck"\]'\)[\s\S]{0,180}errClear\(\)/, 'Recheck must not clear a blocked screen without server confirmation');
 
-  assert.ok(appHtml.includes("402:'Недостаточно токенов 🐰 Пополните баланс или дождитесь ежедневного начисления. Запрос не отправлен ИИ.'"), 'Mini App must explain that insufficient wallet balance blocks provider requests');
+  assert.match(appHtml, /402:S\.pro\?'Лимит подписки на 5 часов исчерпан\./, 'Mini App must explain exhausted subscription quota separately from wallet balance');
   assert.match(appHtml, /Генерация фото и видео временно недоступна\. Токены не списываются\./, 'Image/video generation must be clearly marked unavailable and not imply a token top-up is needed');
   assert.match(appHtml, /if\(v=='ggo'\)\{toast\('Генерация фото и видео временно недоступна\. Токены не списываются\.'\);return\}/, 'Unavailable generation action must not redirect users to top-up');
   assert.match(appHtml, /Создать фото','Временно недоступно'[\s\S]*?Создать видео','Временно недоступно'/, 'Generator catalog must not advertise token prices while generation is unavailable');
