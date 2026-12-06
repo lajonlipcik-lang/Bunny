@@ -827,8 +827,23 @@ bot.command('balance', (c) => {
   return c.reply(`Тариф: ${planLine(u)}\nСообщений: ${use.n} из ${LIMITS[l]}${use.s ? ' · обновится ' + left(resetIn(u)) : ''}\nТокены: ${fmt(u.tok)}`, { reply_markup: webKb('Пополнить / Pro') });
 });
 bot.command('memory', (c) => {
-  const u = U(c.from.id);
-  return c.reply(u.mem.length ? 'Что я помню о вас:\n' + u.mem.map((m) => '— ' + m.t).join('\n') + '\n\nУдалить всё: /forget. Управлять можно в приложении.' : 'Пока ничего не запомнил. Расскажите о себе или напишите «запомни …».');
+  const u = U(c.from.id), pv = u.s?.pv || {}, me = u.s?.me || {};
+  // Настройки личности из Mini App — это отдельный слой от долговременных фактов памяти.
+  const profile = [
+    me.name && `Имя: ${me.name}`,
+    u.s?.model && `Модель: ${u.s.model}`,
+    pv.style && `Стиль общения: ${pv.style}`,
+    pv.trait && `Черты характера: ${pv.trait}`,
+    pv.lang && `Язык ответов: ${pv.lang}`,
+    pv.emoji && `Любимый эмодзи: ${pv.emoji}`,
+  ].filter(Boolean);
+  const facts = u.mem.map((m) => '— ' + m.t);
+  const sections = [];
+  if (profile.length) sections.push('Настройки Bunny из Mini App:\n' + profile.join('\n'));
+  if (facts.length) sections.push('Долговременная память:\n' + facts.join('\n'));
+  return c.reply(sections.length
+    ? sections.join('\n\n') + '\n\nИзменить настройки — в Mini App. Удалить факты памяти: /forget.'
+    : 'Пока нет сохранённых фактов и настроек личности. Откройте Mini App и задайте стиль в разделе «Личность Bunny» или напишите «запомни …».');
 });
 bot.command('forget', (c) => { U(c.from.id).mem = []; save(); return c.reply('Всё забыл 🐰'); });
 bot.command('search', (c) => {
