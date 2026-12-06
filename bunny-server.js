@@ -215,7 +215,7 @@ function spend(u, n, why) { // для будущей генерации фото
 function rememberName(u, tgName) {
   if (u.s.me?.name) return;
   const n = cleanName(tgName);
-  if (n) { u.s.me = { ...u.s.me, name: n }; u.t = Date.now(); save(); }
+  if (n) { u.s.me = { ...u.s.me, name: n }; save(); }
 }
 
 // Настройки от клиента: пропускаем только простые значения (строки, числа, булевы)
