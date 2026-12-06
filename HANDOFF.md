@@ -6,7 +6,7 @@
 - `bunny-server.js` — весь сервер (бот на grammy + API на express).
 - `index.html` — мини-апп в текущей корневой структуре (также поддерживается `public/index.html`). `bunny.svg` — логотип.
 - `package.json` (express 4, grammy, mammoth, pdf-parse 1.1.1 и better-sqlite3), `railway.json`, `nixpacks.toml` (ставит ffmpeg и инструменты сборки SQLite), `env.example.txt`, `.gitignore`.
-- Локальная SQLite (`/data/bunny.sqlite`) остаётся резервной копией и fallback. При заданных `SUPABASE_URL` + `SUPABASE_SECRET_KEY` Bunny синхронизирует полное состояние каждого Telegram-пользователя с `public.bunny_user_state` в Supabase; при старте сравнивает `updated_at` и сохраняет более свежую запись. История, профиль, настройки, память, лимиты, баланс и подписка входят в payload. Старый `data.json` автоматически переносится в SQLite; медиа остаются на Railway Volume.
+- Локальная SQLite (`/data/bunny.sqlite`) остаётся резервной копией и fallback. При заданных `SUPABASE_URL` + `SUPABASE_SECRET_KEY` Bunny синхронизирует полное состояние каждого Telegram-пользователя с `public.bunny_user_state` в Supabase; при старте один раз сравнивает `updated_at` и сохраняет более свежую запись, затем отправляет только изменившихся пользователей (без повторной загрузки облачного состояния во время активного диалога). Если первая синхронизация недоступна, SQLite продолжает работать, а полная сверка повторяется при следующем запуске. История, профиль, настройки, память, лимиты, баланс и подписка входят в payload. Старый `data.json` автоматически переносится в SQLite; медиа остаются на Railway Volume.
 - Supabase подключается только на сервере. Секретный ключ нельзя помещать в Mini App, `index.html`, публичные переменные или GitHub.
 
 ## Деплой на Railway (по шагам)
