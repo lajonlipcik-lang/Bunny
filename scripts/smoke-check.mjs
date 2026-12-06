@@ -105,7 +105,9 @@ try {
   assert.match(appHtml, /ИНФОРМАЦИЯ О BUNNY/);
   assert.match(appHtml, /backdrop-filter:blur\(18px\)/);
   assert.match(appHtml, /font:700 13px\/1\.35 Onest/);
-  assert.match(appHtml, /Показать сообщение полностью/);
+  assert.doesNotMatch(appHtml, /bunny-notice-expand|Показать сообщение полностью|textContent='⌄'/, 'Public notice banner must not show the expand arrow');
+  assert.match(appHtml, /close\.textContent='×'/, 'Public notice banner must retain its close cross');
+  assert.match(appHtml, /inner\.appendChild\(close\)/, 'Only the close control should be appended after the banner copy');
   assert.match(appHtml, /MAINT\.noticeDismissed=MAINT\.notice/);
   console.log('Mini App inline JavaScript syntax + token/access regression checks + mirrored entry files: PASS');
   console.log('SQLite WAL + transaction + restart persistence: PASS');
