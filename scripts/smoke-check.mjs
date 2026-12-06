@@ -60,6 +60,8 @@ try {
   assert.match(appHtml, /Отключить автопродление/, 'Active recurring plan must show cancellation control');
   assert.match(serverSource, /cancelPending: Boolean\(u\.plan\.pendingCancelCharge\)/, 'Mini App must be told when a previous recurring charge still needs cancellation');
   assert.match(appHtml, /S\.planCancelPending=nextCancelPending/, 'Mini App must surface pending cancellation retries');
+  assert.match(serverSource, /planUpdatedAt: Number\(u\.plan\.updatedAt\) \|\| 0/, 'Server must expose monotonic plan version for payment confirmation');
+  assert.match(appHtml, /Number\(d\.planUpdatedAt\)>previousVersion/, 'Checkout must wait for a new server-confirmed plan version');
   assert.match(appHtml, /function payPlan\(\)[\s\S]*?kind:'plan',tier:tier,pl:period/, 'Plan CTA must create a server-priced subscription invoice');
   assert.match(appHtml, /tgw\.openInvoice\(d\.link[\s\S]*?confirmPlan\(tier,before,12\)/, 'Paid plan invoice must wait for server-side activation');
   assert.match(appHtml, /S\.pro=nextLevel[\s\S]*?S\.planUntil=nextUntil/, 'Mini App must synchronize premium level and expiry from the server');
