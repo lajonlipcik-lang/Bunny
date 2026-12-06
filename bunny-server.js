@@ -168,7 +168,6 @@ const flush = () => {
 const SUPA_URL = String(SUPABASE_URL || '').replace(/\/$/, '');
 const SUPA_KEY = SUPABASE_SECRET_KEY || SUPABASE_SERVICE_ROLE_KEY || '';
 let supaSyncChain = Promise.resolve();
-let supaSyncReady = false;
 const supaEnabled = Boolean(SUPA_URL && SUPA_KEY);
 async function supaFetch(pathname, options = {}) {
   if (!supaEnabled) throw new Error('Supabase is not configured');
@@ -176,7 +175,7 @@ async function supaFetch(pathname, options = {}) {
     ...options,
     headers: {
       apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
+      ...(SUPA_KEY.startsWith('eyJ') ? { Authorization: 'Bearer ' + SUPA_KEY } : {}),
       'Content-Type': 'application/json',
       ...(options.headers || {}),
     },
@@ -219,7 +218,6 @@ async function syncSupabase() {
         body: JSON.stringify(rows.slice(i, i + 200)),
       });
     }
-    supaSyncReady = true;
     console.log('Supabase sync: synchronized users:', rows.length);
   };
   supaSyncChain = supaSyncChain.then(run).catch((e) => {
