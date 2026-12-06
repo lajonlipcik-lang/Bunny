@@ -689,7 +689,7 @@ function searchHistory(u, q) {
 }
 
 // ======================= ПРОВЕРКА ПОДПИСИ TELEGRAM =======================
-function auth(req, res, next) {
+function auth(req, res, next, allowBlocked = false) {
   try {
     const p = new URLSearchParams(req.get('X-Init-Data') || '');
     const hash = p.get('hash') || '';
@@ -702,7 +702,7 @@ function auth(req, res, next) {
     if (!hashOk || !Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 60 || now - authDate > 86400) throw 0;
     const user = JSON.parse(p.get('user') || 'null');
     if (!user || !Number.isSafeInteger(Number(user.id)) || Number(user.id) <= 0) throw 0;
-    if (db[String(user.id)]?.blocked && String(user.id) !== String(ADMIN_ID || '')) throw 0;
+    if (db[String(user.id)]?.blocked && String(user.id) !== String(ADMIN_ID || '') && !allowBlocked) return res.status(403).json({ error: 'blocked', message: 'Доступ к Bunny временно ограничен.' });
     req.uid = String(user.id); req.tgName = user.first_name;
     next();
   } catch { res.sendStatus(401); }
@@ -745,6 +745,7 @@ if (HAS_PUBLIC) app.use(express.static(PUB, { index: false, maxAge: '1h' }));
 else app.get('/bunny.svg', (q, r) => r.sendFile(path.join(__dir, 'bunny.svg')));
 app.get('/health', (q, r) => r.send('ok'));
 app.get('/api/status', (q, r) => r.json({ maintenance: Boolean(appConfig.maintenance.on), message: appConfig.maintenance.message, notice: appConfig.publicNotice }));
+app.get('/api/access', (q, r) => auth(q, r, () => { const u = db[q.uid] || {}; r.json({ blocked: Boolean(u.blocked), reason: u.blockReason || '' }); }, true));
 app.get('/admin', (q, r) => r.sendFile(path.join(PUB, 'admin.html')));
 app.get('/', (q, r) => {
   let html;
@@ -778,14 +779,14 @@ app.get('/api/admin/users', (q, r) => {
   r.json(rows);
 });
 app.get('/api/admin/users/:id', (q, r) => {
-  if (!/^\\d{3,20}$/.test(q.params.id) || !db[q.params.id]) return r.sendStatus(404);
+  if (!/^\d{3,20}$/.test(q.params.id) || !db[q.params.id]) return r.sendStatus(404);
   const u = U(q.params.id);
-  r.json({ id: q.params.id, name: displayName(u), tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked),
+  r.json({ id: q.params.id, name: displayName(u), tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked), blockReason: u.blockReason || '',
     used: usage(u).n, settings: u.s, payments: u.pay?.length || 0, ledger: (u.led || []).slice(-30), history: (u.h || []).slice(-20) });
 });
 app.patch('/api/admin/users/:id', (q, r) => {
   const id = q.params.id;
-  if (!/^\\d{3,20}$/.test(id) || !db[id]) return r.sendStatus(404);
+  if (!/^\d{3,20}$/.test(id) || !db[id]) return r.sendStatus(404);
   const u = U(id), body = q.body || {};
   if (body.tokens !== undefined) {
     const amount = Number(body.tokens);
@@ -798,7 +799,7 @@ app.patch('/api/admin/users/:id', (q, r) => {
     if (![0,1,2].includes(lvl) || !Number.isSafeInteger(until) || until < 0) return r.status(400).json({ error: 'invalid_plan' });
     u.plan = { ...(u.plan || {}), lvl, until, sub: false };
   }
-  if (body.blocked !== undefined) u.blocked = Boolean(body.blocked);
+  if (body.blocked !== undefined) { u.blocked = Boolean(body.blocked); if (u.blocked) u.blockReason = String(body.blockReason || 'Подозрительная активность, требующая дополнительной проверки безопасности.').trim().slice(0, 300); else delete u.blockReason; }
   save(); adminLog('user_updated', { id, tokens: u.tok, blocked: Boolean(u.blocked), plan: u.plan });
   r.json({ ok: true, id, tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked) });
 });
