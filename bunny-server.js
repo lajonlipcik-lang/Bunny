@@ -862,6 +862,23 @@ app.patch('/api/admin/users/:id', (q, r) => {
   save(); adminLog('user_updated', { id, tokens: u.tok, blocked: Boolean(u.blocked), plan: u.plan });
   r.json({ ok: true, id, tokens: u.tok, plan: u.plan, blocked: Boolean(u.blocked) });
 });
+app.post('/api/admin/users/:id/gift-plan', async (q, r) => {
+  const id = q.params.id;
+  if (!/^\d{3,20}$/.test(id) || !db[id]) return r.sendStatus(404);
+  const tier = Number(q.body?.level), days = Number(q.body?.days);
+  if (![1, 2].includes(tier) || ![30, 90, 365].includes(days)) return r.status(400).json({ error: 'invalid_gift_plan' });
+  const u = U(id), now = Date.now(), start = Math.max(now, Number(u.plan?.until) || 0);
+  const until = start + days * DAY;
+  u.plan = { ...(u.plan || {}), lvl: tier, until, sub: false, source: 'admin_gift', giftedAt: now };
+  const notice = { id: crypto.randomUUID(), level: tier, days, until, at: now };
+  u.planNotices ||= []; u.planNotices.push(notice); if (u.planNotices.length > 20) u.planNotices.shift();
+  save();
+  adminLog('plan_gifted', { id, level: tier, days, until });
+  try {
+    await bot.api.sendMessage(Number(id), '🎁 Bunny решил сделать тебе подарок!\n\nТебе подарена подписка ' + PLANS[tier - 1].name + ' на ' + days + ' дней.\nДействует до ' + dateRu(until) + '.\n\nПриятного пользования! 🐰', { reply_markup: webKb() });
+  } catch (e) { console.warn('plan gift Telegram notification:', e.message); }
+  r.json({ ok: true, id, plan: u.plan });
+});
 app.get('/api/admin/maintenance', (q, r) => r.json(appConfig.maintenance));
 app.put('/api/admin/maintenance', (q, r) => {
   const on = Boolean(q.body?.on), message = String(q.body?.message || 'Bunny временно на техническом обслуживании.').trim().slice(0, 500);
@@ -906,7 +923,7 @@ app.get('/api/me', auth, (q, r) => {
   const u = U(q.uid); rememberName(u, q.tgName);
   const lvl = level(u), use = usage(u);
   r.json({
-    tokenNotices: u.tokenNotices || [], name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
+    tokenNotices: u.tokenNotices || [], planNotices: u.planNotices || [], name: displayName(u), tok: tokenBalance(u), paidTok: u.tok, freeTok: u.freeTok, freeTokAt: u.freeTokAt, lvl, until: lvl ? u.plan.until : 0, sub: Boolean(lvl && u.plan.sub),
     used: use.n, lim: LIMITS[lvl], reset: resetIn(u), win: WINDOW_H[lvl], mem: u.mem.length, search: SEARCH_ON,
     ref: { link: BOT_USER ? `https://t.me/${BOT_USER}?start=ref_${q.uid}` : '', n: u.refs || 0, earned: u.refEarned || 0, bonus: REF_BONUS },
   });
@@ -916,6 +933,15 @@ app.post('/api/token-notices/ack', auth, (q, r) => {
   if (ids.length) {
     const acknowledged = new Set(ids);
     u.tokenNotices = (u.tokenNotices || []).filter((notice) => !acknowledged.has(notice.id));
+    save();
+  }
+  r.json({ ok: true });
+});
+app.post('/api/plan-notices/ack', auth, (q, r) => {
+  const u = U(q.uid), ids = Array.isArray(q.body?.ids) ? q.body.ids.filter((id) => typeof id === 'string' && id.length <= 100).slice(0, 50) : [];
+  if (ids.length) {
+    const acknowledged = new Set(ids);
+    u.planNotices = (u.planNotices || []).filter((notice) => !acknowledged.has(notice.id));
     save();
   }
   r.json({ ok: true });
@@ -1044,21 +1070,23 @@ bot.on('pre_checkout_query', (c) => {
 });
 bot.on('message:successful_payment', async (c) => {
   const sp = c.msg.successful_payment, x = priceOf(sp.invoice_payload, c.from.id);
-  if (!x || sp.currency !== 'XTR') return console.error('payment mismatch', sp.invoice_payload);
+  if (!x || sp.currency !== 'XTR' || sp.total_amount !== x.stars) return console.error('payment mismatch', sp.invoice_payload);
   const u = U(c.from.id), ch = sp.telegram_payment_charge_id;
-  if (u.pay.includes(ch)) return; // повторная доставка
+  if (!ch || u.pay.includes(ch)) return;
   u.pay.push(ch); if (u.pay.length > 300) u.pay.shift();
   let msg;
   if (x.kind === 'pk') {
     credit(u, x.p.tok, 'pack', { ch, stars: sp.total_amount, tok: x.p.tok });
-    msg = `Оплата прошла ⭐ Зачислено ${fmt(x.p.tok)} токенов. Баланс: ${fmt(u.tok)}.`;
+    msg = 'Оплата прошла ⭐ Зачислено ' + fmt(x.p.tok) + ' токенов. Баланс: ' + fmt(u.tok) + '.';
   } else {
     const days = x.o.m === 12 ? 365 : x.o.m * 30;
-    const until = sp.subscription_expiration_date ? sp.subscription_expiration_date * 1000
-      : Math.max(Date.now(), level(u) === x.pl.lvl ? u.plan.until : 0) + days * DAY;
-    u.plan = { lvl: x.pl.lvl, until, sub: Boolean(sp.is_recurring) };
-    credit(u, x.pl.monthlyTok * x.o.m, 'plan', { ch, stars: sp.total_amount, tok: x.pl.monthlyTok * x.o.m, plan: true });
-    msg = `${x.pl.name} активен до ${dateRu(until)} 🐰 Бонус: ${fmt(x.pl.monthlyTok * x.o.m)} токенов (баланс ${fmt(u.tok)}).`;
+    const now = Date.now(), currentUntil = Math.max(0, Number(u.plan?.until) || 0);
+    const telegramUntil = Number(sp.subscription_expiration_date) * 1000;
+    const until = Number.isFinite(telegramUntil) && telegramUntil > now ? Math.max(telegramUntil, currentUntil) : Math.max(now, currentUntil) + days * DAY;
+    u.plan = { ...(u.plan || {}), lvl: x.pl.lvl, until, sub: Boolean(sp.is_recurring), source: 'telegram_stars', lastCharge: ch };
+    const bonus = x.pl.monthlyTok * x.o.m;
+    credit(u, bonus, 'plan', { ch, stars: sp.total_amount, tok: bonus, plan: true, planLevel: x.pl.lvl, periodMonths: x.o.m });
+    msg = x.pl.name + ' активен до ' + dateRu(until) + ' 🐰 Бонус: ' + fmt(bonus) + ' токенов (баланс ' + fmt(tokenBalance(u)) + ').';
   }
   save();
   await c.reply(msg, { reply_markup: webKb() });
