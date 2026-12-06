@@ -548,13 +548,13 @@ function asksRuntimeIdentity(text) {
 const PROVIDER_LABELS = { openrouter: 'OpenRouter', openai: 'OpenAI API', deepseek: 'DeepSeek API', groq: 'Groq API', gemini: 'Google Gemini API' };
 function modelDeveloper(modelId) {
   const id = String(modelId || '').toLowerCase();
-  if (/^(?:openai\\/|gpt-|o[134](?:-|$)|chatgpt)/.test(id)) return 'OpenAI';
-  if (/^(?:anthropic\\/|claude)/.test(id)) return 'Anthropic';
-  if (/^(?:deepseek\\/|deepseek)/.test(id)) return 'DeepSeek';
-  if (/^(?:qwen\\/|qwen)/.test(id)) return 'Alibaba (Qwen)';
-  if (/^(?:google\\/|gemini)/.test(id)) return 'Google';
-  if (/^(?:meta-llama\\/|llama)/.test(id)) return 'Meta';
-  if (/^(?:mistralai\\/|mistral)/.test(id)) return 'Mistral AI';
+  if (/^(?:openai\/|gpt-|o[134](?:-|$)|chatgpt)/.test(id)) return 'OpenAI';
+  if (/^(?:anthropic\/|claude)/.test(id)) return 'Anthropic';
+  if (/^(?:deepseek\/|deepseek)/.test(id)) return 'DeepSeek';
+  if (/^(?:qwen\/|qwen)/.test(id)) return 'Alibaba (Qwen)';
+  if (/^(?:google\/|gemini)/.test(id)) return 'Google';
+  if (/^(?:meta-llama\/|llama)/.test(id)) return 'Meta';
+  if (/^(?:mistralai\/|mistral)/.test(id)) return 'Mistral AI';
   return 'не удалось достоверно определить по ID модели';
 }
 function runtimeIdentityReply(selectedName, used) {
