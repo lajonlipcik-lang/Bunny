@@ -85,7 +85,7 @@ try {
   const askBillingGate = serverSource.indexOf('tokenHold = takeTokens(u, reserve);', askBillingStart);
   const firstProviderCall = serverSource.indexOf('callLLM({ chain: m.chain', askBillingStart);
   assert.ok(askBillingGate >= 0 && firstProviderCall > askBillingGate, 'Wallet reservation must succeed before any LLM provider call; insufficient tokens must never spend provider API');
-  assert.match(appHtml, /402:'Недостаточно токенов[\\s\\S]*?Запрос не отправлен ИИ/, 'Mini App must explain that insufficient wallet balance blocks provider requests');
+  assert.ok(appHtml.includes("402:'Недостаточно токенов 🐰 Пополните баланс или дождитесь ежедневного начисления. Запрос не отправлен ИИ.'"), 'Mini App must explain that insufficient wallet balance blocks provider requests');
 
   console.log('Mini App inline JavaScript syntax + token/access regression checks + mirrored entry files: PASS');
   console.log('SQLite WAL + transaction + restart persistence: PASS');
