@@ -216,7 +216,7 @@ async function syncSupabase() {
     const rows = sql.prepare('SELECT telegram_id, data, updated_at FROM users').all()
       .filter((row) => {
         const remoteRow = remoteById.get(String(row.telegram_id));
-        return !remoteRow || row.updated_at >= (Date.parse(remoteRow.updated_at) || 0);
+        return !remoteRow || row.updated_at > (Date.parse(remoteRow.updated_at) || 0);
       })
       .map((row) => ({
         telegram_id: row.telegram_id,
