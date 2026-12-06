@@ -812,6 +812,7 @@ app.get('/api/admin/models', (q, r) => r.json(Object.keys(MODELS).map((name) => 
 app.put('/api/admin/models', (q, r) => {
   const disabled = Array.isArray(q.body?.disabled) ? q.body.disabled.filter((n) => typeof n === 'string' && MODELS[n]) : null;
   if (!disabled) return r.status(400).json({ error: 'disabled_must_be_array' });
+  if (disabled.includes('Bunny Fast') || disabled.length >= Object.keys(MODELS).length) return r.status(400).json({ error: 'keep_fallback_model_enabled', message: 'Bunny Fast должна оставаться включённой как резервная модель' });
   appConfig.disabledModels = [...new Set(disabled)]; persistAppConfig(); adminLog('models_changed', { disabled: appConfig.disabledModels });
   r.json({ ok: true, models: Object.keys(MODELS).map((name) => ({ name, enabled: isModelEnabled(name), level: MODELS[name].lvl })) });
 });
