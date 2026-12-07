@@ -784,20 +784,43 @@ function searchHistory(u, q) {
 // ======================= ПРОВЕРКА ПОДПИСИ TELEGRAM =======================
 const countryCache = new Map();
 async function requestCountry(req) {
-  const cfCountry = String(req.get('cf-ipcountry') || '').toUpperCase();
-  if (/^[A-Z]{2}$/.test(cfCountry) && req.get('cf-connecting-ip')) return cfCountry;
-  const ip = String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-  if (!ip || ip === '::1' || ip === '127.0.0.1' || /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(ip)) return '';
+  const cfCountry = String(req.get('cf-ipcountry') || '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(cfCountry) && req.get('cf-connecting-ip')) return { country: cfCountry, source: 'cloudflare' };
+  const forwarded = String(req.get('x-forwarded-for') || '').split(',')[0].trim();
+  const ip = String(forwarded || req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '').replace(/^\[|\]$/g, '');
+  if (!ip || ip === '::1' || ip === '127.0.0.1' || /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(ip)) return { country: '', source: 'private_or_missing_ip' };
   const cached = countryCache.get(ip);
-  if (cached && cached.until > Date.now()) return cached.country;
-  try {
-    const response = await fetch('https://ipapi.co/' + encodeURIComponent(ip) + '/country/', { signal: AbortSignal.timeout(2500), headers: { Accept: 'text/plain' } });
-    const country = response.ok ? String(await response.text()).trim().toUpperCase() : '';
-    const result = /^[A-Z]{2}$/.test(country) ? country : '';
-    countryCache.set(ip, { country: result, until: Date.now() + (result ? 12 : 2) * 60 * 60 * 1000 });
-    if (countryCache.size > 5000) for (const [key, value] of countryCache) if (value.until <= Date.now()) countryCache.delete(key);
-    return result;
-  } catch { return ''; }
+  if (cached && cached.until > Date.now()) return { country: cached.country, source: 'cache' };
+  const attempts = [
+    async () => {
+      const r = await fetch('https://ipwho.is/' + encodeURIComponent(ip), { signal: AbortSignal.timeout(3000), headers: { Accept: 'application/json' } });
+      if (!r.ok) return '';
+      const d = await r.json();
+      return d.success !== false ? String(d.country_code || '').trim().toUpperCase() : '';
+    },
+    async () => {
+      const r = await fetch('https://ipapi.co/' + encodeURIComponent(ip) + '/country/', { signal: AbortSignal.timeout(3000), headers: { Accept: 'text/plain' } });
+      return r.ok ? String(await r.text()).trim().toUpperCase() : '';
+    },
+    async () => {
+      const r = await fetch('http://ip-api.com/json/' + encodeURIComponent(ip) + '?fields=status,countryCode', { signal: AbortSignal.timeout(3000), headers: { Accept: 'application/json' } });
+      if (!r.ok) return '';
+      const d = await r.json();
+      return d.status === 'success' ? String(d.countryCode || '').trim().toUpperCase() : '';
+    }
+  ];
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      const country = await attempts[i]();
+      if (/^[A-Z]{2}$/.test(country)) {
+        countryCache.set(ip, { country, until: Date.now() + 12 * 60 * 60 * 1000 });
+        if (countryCache.size > 5000) for (const [key, value] of countryCache) if (value.until <= Date.now()) countryCache.delete(key);
+        return { country, source: ['ipwho.is', 'ipapi.co', 'ip-api.com'][i] };
+      }
+    } catch {}
+  }
+  countryCache.set(ip, { country: '', until: Date.now() + 2 * 60 * 1000 });
+  return { country: '', source: 'lookup_failed' };
 }
 async function auth(req, res, next, allowBlocked = false) {
   try {
@@ -814,9 +837,10 @@ async function auth(req, res, next, allowBlocked = false) {
     if (!user || !Number.isSafeInteger(Number(user.id)) || Number(user.id) <= 0) throw 0;
     const uid = String(user.id);
     if (uid !== String(ADMIN_ID || '') && appConfig.countryBlock.enabled) {
-      const country = await requestCountry(req);
+      const detected = await requestCountry(req);
+      const country = detected.country;
       if (country && appConfig.countryBlock.countries.includes(country)) {
-        const u = U(uid); u.country = country; u.countryCheckedAt = Date.now(); u.blocked = true;
+        const u = U(uid); u.country = country; u.countrySource = detected.source; u.countryCheckedAt = Date.now(); u.blocked = true;
         u.blockReason = appConfig.countryBlock.message || 'Доступ к Bunny из этого региона ограничен.';
         save(); adminLog('country_block_applied', { id: uid, country });
       }
@@ -967,6 +991,7 @@ app.put('/api/admin/models', (q, r) => {
   r.json({ ok: true, models: Object.keys(MODELS).map((name) => ({ name, enabled: isModelEnabled(name), level: MODELS[name].lvl })) });
 });
 app.get('/api/admin/country-block', (q, r) => r.json(appConfig.countryBlock));
+app.get('/api/admin/country-block/check', async (q, r) => { const d = await requestCountry(q); r.json({ country: d.country || null, source: d.source, blockedByRule: Boolean(d.country && appConfig.countryBlock.enabled && appConfig.countryBlock.countries.includes(d.country)), enabled: appConfig.countryBlock.enabled, countries: appConfig.countryBlock.countries }); });
 app.put('/api/admin/country-block', (q, r) => {
   const countries = Array.isArray(q.body?.countries) ? [...new Set(q.body.countries.map((x) => String(x).toUpperCase()).filter((x) => /^[A-Z]{2}$/.test(x)))].slice(0, 50) : null;
   if (!countries) return r.status(400).json({ error: 'invalid_countries', message: 'Укажите список кодов стран.' });
