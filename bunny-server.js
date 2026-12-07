@@ -137,6 +137,7 @@ function writeAppSetting(key, value) { putAppSetting.run(key, JSON.stringify(val
 let appConfig = readAppSetting('config', { maintenance: { on: false, message: 'Bunny временно на техническом обслуживании.' }, disabledModels: [], publicNotice: '' });
 if (!appConfig || typeof appConfig !== 'object' || Array.isArray(appConfig)) appConfig = { maintenance: { on: false, message: 'Bunny временно на техническом обслуживании.' }, disabledModels: [], publicNotice: '' };
 appConfig.maintenance = { on: Boolean(appConfig.maintenance?.on), message: String(appConfig.maintenance?.message || 'Bunny временно на техническом обслуживании.').slice(0, 500) };
+appConfig.countryBlock = { enabled: appConfig.countryBlock?.enabled !== false, countries: [...new Set((Array.isArray(appConfig.countryBlock?.countries) ? appConfig.countryBlock.countries : ['PL']).map((x) => String(x).toUpperCase()).filter((x) => /^[A-Z]{2}$/.test(x)))], message: String(appConfig.countryBlock?.message || 'Доступ к Bunny из этого региона ограничен.').slice(0, 300) };
 appConfig.disabledModels = Array.isArray(appConfig.disabledModels) ? appConfig.disabledModels.filter((n) => typeof n === 'string') : [];
 appConfig.publicNotice = String(appConfig.publicNotice || '').slice(0, 500);
 const adminLogs = [];
@@ -781,7 +782,24 @@ function searchHistory(u, q) {
 }
 
 // ======================= ПРОВЕРКА ПОДПИСИ TELEGRAM =======================
-function auth(req, res, next, allowBlocked = false) {
+const countryCache = new Map();
+async function requestCountry(req) {
+  const cfCountry = String(req.get('cf-ipcountry') || '').toUpperCase();
+  if (/^[A-Z]{2}$/.test(cfCountry) && req.get('cf-connecting-ip')) return cfCountry;
+  const ip = String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  if (!ip || ip === '::1' || ip === '127.0.0.1' || /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(ip)) return '';
+  const cached = countryCache.get(ip);
+  if (cached && cached.until > Date.now()) return cached.country;
+  try {
+    const response = await fetch('https://ipapi.co/' + encodeURIComponent(ip) + '/country/', { signal: AbortSignal.timeout(2500), headers: { Accept: 'text/plain' } });
+    const country = response.ok ? String(await response.text()).trim().toUpperCase() : '';
+    const result = /^[A-Z]{2}$/.test(country) ? country : '';
+    countryCache.set(ip, { country: result, until: Date.now() + (result ? 12 : 2) * 60 * 60 * 1000 });
+    if (countryCache.size > 5000) for (const [key, value] of countryCache) if (value.until <= Date.now()) countryCache.delete(key);
+    return result;
+  } catch { return ''; }
+}
+async function auth(req, res, next, allowBlocked = false) {
   try {
     const p = new URLSearchParams(req.get('X-Init-Data') || '');
     const hash = p.get('hash') || '';
@@ -794,8 +812,17 @@ function auth(req, res, next, allowBlocked = false) {
     if (!hashOk || !Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 60 || now - authDate > 86400) throw 0;
     const user = JSON.parse(p.get('user') || 'null');
     if (!user || !Number.isSafeInteger(Number(user.id)) || Number(user.id) <= 0) throw 0;
-    if (db[String(user.id)]?.blocked && String(user.id) !== String(ADMIN_ID || '') && !allowBlocked) return res.status(403).json({ error: 'blocked', message: 'Доступ к Bunny временно ограничен.' });
-    req.uid = String(user.id); req.tgName = user.first_name;
+    const uid = String(user.id);
+    if (uid !== String(ADMIN_ID || '') && appConfig.countryBlock.enabled) {
+      const country = await requestCountry(req);
+      if (country && appConfig.countryBlock.countries.includes(country)) {
+        const u = U(uid); u.country = country; u.countryCheckedAt = Date.now(); u.blocked = true;
+        u.blockReason = appConfig.countryBlock.message || 'Доступ к Bunny из этого региона ограничен.';
+        save(); adminLog('country_block_applied', { id: uid, country });
+      }
+    }
+    if (db[uid]?.blocked && uid !== String(ADMIN_ID || '') && !allowBlocked) return res.status(403).json({ error: 'blocked', message: 'Доступ к Bunny временно ограничен.' });
+    req.uid = uid; req.tgName = user.first_name;
     next();
   } catch { res.sendStatus(401); }
 }
@@ -938,6 +965,14 @@ app.put('/api/admin/models', (q, r) => {
   if (disabled.includes('Bunny Fast') || disabled.length >= Object.keys(MODELS).length) return r.status(400).json({ error: 'keep_fallback_model_enabled', message: 'Bunny Fast должна оставаться включённой как резервная модель' });
   appConfig.disabledModels = [...new Set(disabled)]; persistAppConfig(); adminLog('models_changed', { disabled: appConfig.disabledModels });
   r.json({ ok: true, models: Object.keys(MODELS).map((name) => ({ name, enabled: isModelEnabled(name), level: MODELS[name].lvl })) });
+});
+app.get('/api/admin/country-block', (q, r) => r.json(appConfig.countryBlock));
+app.put('/api/admin/country-block', (q, r) => {
+  const countries = Array.isArray(q.body?.countries) ? [...new Set(q.body.countries.map((x) => String(x).toUpperCase()).filter((x) => /^[A-Z]{2}$/.test(x)))].slice(0, 50) : null;
+  if (!countries) return r.status(400).json({ error: 'invalid_countries', message: 'Укажите список кодов стран.' });
+  appConfig.countryBlock = { enabled: Boolean(q.body?.enabled), countries, message: String(q.body?.message || 'Доступ к Bunny из этого региона ограничен.').trim().slice(0, 300) };
+  persistAppConfig(); adminLog('country_block_settings_changed', { enabled: appConfig.countryBlock.enabled, countries });
+  r.json({ ok: true, ...appConfig.countryBlock });
 });
 app.get('/api/admin/settings', (q, r) => r.json({ maintenance: appConfig.maintenance, disabledModels: appConfig.disabledModels, publicNotice: appConfig.publicNotice, limits: LIMITS, windows: WINDOW_H }));
 app.put('/api/admin/settings', (q, r) => {
