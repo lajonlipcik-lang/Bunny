@@ -1153,7 +1153,7 @@ bot.use(async (c, next) => {
   }
   if (fromId && db[String(fromId)]?.blocked && String(fromId) !== String(ADMIN_ID || '') &&
       !c.message?.successful_payment && !c.preCheckoutQuery) {
-    if (c.chat?.id) return c.reply('Доступ к Bunny временно ограничен.').catch(() => {});
+    if (c.chat?.id) return c.reply(db[String(fromId)]?.blockReason || 'Доступ к Bunny полностью ограничен.').catch(() => {});
     return;
   }
   return next();
@@ -1169,8 +1169,9 @@ const priceOf = (payload, uid) => {
 bot.on('pre_checkout_query', (c) => {
   const q = c.preCheckoutQuery, x = priceOf(q.invoice_payload, q.from.id);
   const activePlan = x?.kind === 'pl' && level(U(q.from.id)) > 0;
-  const ok = Boolean(x) && !activePlan && q.currency === 'XTR' && q.total_amount === x.stars;
-  return tg('answerPreCheckoutQuery', { pre_checkout_query_id: q.id, ok, ...(!ok && { error_message: 'Счёт недействителен, откройте оплату заново' }) });
+  const blocked = Boolean(db[String(q.from.id)]?.blocked) && String(q.from.id) !== String(ADMIN_ID || '');
+  const ok = Boolean(x) && !blocked && !activePlan && q.currency === 'XTR' && q.total_amount === x.stars;
+  return tg('answerPreCheckoutQuery', { pre_checkout_query_id: q.id, ok, ...(!ok && { error_message: blocked ? 'Доступ к Bunny ограничен.' : 'Счёт недействителен, откройте оплату заново' }) });
 });
 bot.on('message:successful_payment', async (c) => {
   const sp = c.msg.successful_payment, x = priceOf(sp.invoice_payload, c.from.id);
