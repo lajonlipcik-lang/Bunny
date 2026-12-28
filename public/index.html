@@ -911,6 +911,29 @@ document.addEventListener('keydown',function(e){if(e.key=='Enter'&&e.target.id==
 function greet(){var h=new Date().getHours();return (h<5?'Доброй ночи':h<12?'Доброе утро':h<18?'Добрый день':'Добрый вечер')+', '+esc(dispName())+'!'}
 document.addEventListener('click',function(e){var w=e.target.closest('[data-sw]');if(w){clearInterval(SW.t);swTheme(+w.dataset.sw);hap()}});
 
+
+/* Публичные настройки Bunny: баннер и доступные модели */
+function syncPublicModels(){
+ if(!API)return;
+ fetch(API+'/api/models?t='+Date.now(),{cache:'no-store'})
+  .then(function(r){if(!r.ok)throw new Error('models '+r.status);return r.json()})
+  .then(function(rows){
+   if(!Array.isArray(rows))return;
+   var enabled=Object.create(null);rows.forEach(function(x){if(x&&typeof x.name==='string')enabled[x.name]=1});
+   var before=MODELS.length;
+   MODELS=MODELS.filter(function(m){return !!enabled[m[0]]});
+   if(!MODELS.some(function(m){return m[0]===S.model})){
+    S.model=MODELS.some(function(m){return m[0]==='Bunny Fast'})?'Bunny Fast':(MODELS[0]&&MODELS[0][0]||'Bunny Fast');
+    if(typeof botSave==='function')botSave();
+   }
+   if(S.sub==='models')render(1);
+  }).catch(function(){});
+}
+maintTick();
+setInterval(maintTick,15000);
+syncPublicModels();
+setInterval(syncPublicModels,30000);
+
 render();
 </script>
 </body>
