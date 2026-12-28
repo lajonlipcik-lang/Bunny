@@ -50,7 +50,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 .mascot.a-wink .mouth{animation:sm .65s 2}
 .mascot.a-look .eye{animation:look 2.2s ease-in-out}
 .mascot.a-wiggle .ear{animation:wig .22s 8 alternate}
-.mascot.a-sparkle .crown{animation:glint 1.2s}
+
 .mascot.a-sparkle .st{animation-duration:.7s}
 @keyframes tilt{0%,100%{transform:rotate(0)}30%{transform:rotate(-9deg)}65%{transform:rotate(8deg)}}
 @keyframes wink{0%,100%{transform:scaleY(1)}25%,75%{transform:scaleY(.08)}}
@@ -68,12 +68,12 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 .eye{transform-box:fill-box;transform-origin:center;animation:bl 4s infinite}
 .wl,.wr{transform-box:fill-box;animation:wh 1.5s ease-in-out infinite}
 .wl{transform-origin:100% 50%}.wr{transform-origin:0 50%;animation-direction:reverse}
-.crown{transform-box:fill-box;transform-origin:50% 100%;animation:cr 3.4s ease-in-out infinite}
+
 .mouth{transform-box:fill-box;transform-origin:center;animation:sm 4s ease-in-out infinite}
 @keyframes ear{0%,68%,100%{transform:rotate(0)}76%{transform:rotate(-13deg)}84%{transform:rotate(6deg)}92%{transform:rotate(-5deg)}}
 @keyframes bl{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
 @keyframes wh{0%,100%{transform:rotate(0)}50%{transform:rotate(6deg)}}
-@keyframes cr{50%{transform:rotate(-7deg) translateY(-1px)}}
+
 @keyframes sm{50%{transform:scale(1.18)}}
 .hero h1{font-size:23px;font-weight:700;margin:6px 0 18px}
 .wm{font:700 15px/1 Unbounded,Onest,sans-serif;letter-spacing:.42em;padding-left:.42em;text-transform:uppercase;margin:2px 0 0;background:linear-gradient(90deg,#fff 0%,#8fd4ff 25%,#fff 50%,#8fd4ff 75%,#fff 100%);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ws 4s linear infinite}
@@ -370,7 +370,7 @@ nav button.on svg{filter:drop-shadow(0 0 6px rgba(143,212,255,.45))}
 /* ошибки */
 .xe{--c:#5cb6ff;position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;color:#f2f6ff;margin:0 -12px -120px;padding:54px 20px 150px;min-height:100svh;background:radial-gradient(60% 34% at 50% 18%,color-mix(in srgb,var(--c) 40%,transparent),transparent 75%),linear-gradient(180deg,#0a1f5c,#07133a 50%,#050b1e)}
 .xe svg{overflow:visible}.xe .mascot{width:200px;height:188px;margin:0 auto;cursor:default}
-.xe.nx .eye,.xe.nm .mouth,.xe.nc .crown{display:none}
+.xe.nx .eye,.xe.nm .mouth{display:none}
 .xe.shv .hd{animation:xsh .1s linear infinite alternate!important}@keyframes xsh{to{transform:translateX(2.5px)}}
 .xd{position:absolute;font:700 24px Unbounded,sans-serif;font-style:normal;color:var(--c);opacity:.9;animation:xf 3s ease-in-out infinite}@keyframes xf{50%{transform:translateY(-10px) rotate(8deg)}}
 .xh{transform-box:fill-box;transform-origin:100% 100%;animation:xhm .6s ease-in-out infinite alternate}@keyframes xhm{to{transform:rotate(-35deg)}}
@@ -421,7 +421,7 @@ nav button.on svg{filter:drop-shadow(0 0 6px rgba(143,212,255,.45))}
 .spn{position:absolute;left:0;top:0;width:16px;height:16px;color:#fff;offset-path:path("M3 30C16 37 34 29 46 13");offset-anchor:12% 88%;offset-rotate:0deg;animation:sap 2.8s ease-in-out infinite;filter:drop-shadow(0 0 4px rgba(255,255,255,.7))}.spn svg{width:16px;height:16px}
 @keyframes sap{0%{offset-distance:0%;opacity:1}45%{offset-distance:100%;opacity:1}56%,100%{offset-distance:100%;opacity:0}}
 .savw{animation:svp 2.8s ease-in-out infinite}@keyframes svp{0%,42%{transform:scale(.94)}54%{transform:scale(1.07)}66%,100%{transform:scale(1)}}
-.sav .av{animation:fl 3.4s ease-in-out infinite;transform-origin:50% 50%}.sav .av .ear{transform-box:fill-box;animation:ear 3.6s ease-in-out infinite}.sav .av .eye{transform-box:fill-box;transform-origin:center;animation:bl 4s infinite}.sav .av .mouth{transform-box:fill-box;transform-origin:center;animation:sm 4s ease-in-out infinite}.sav .av .wl,.sav .av .wr{transform-box:fill-box;animation:wh 1.5s ease-in-out infinite}.sav .av.expr-wink .eye.r{animation:wink 1.2s ease-in-out}.sav .av.expr-wink .mouth{animation:sm .55s 2}.sav .av.expr-tilt .hd{animation:tilt 1.5s ease-in-out}.sav .av .notice-helmet{fill:#ffc83d;stroke:#ffe08a;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;animation:bunnyHelmetGlow 2.8s ease-in-out infinite}.sav .av .notice-helmet-stripe{fill:none;stroke:#e0a000;stroke-width:3;stroke-linecap:round;animation:bunnyHelmetGlow 2.8s ease-in-out infinite}.sav .av.expr-look .eye{animation:look 1.3s ease-in-out}.sav .av.expr-wiggle .ear{animation:wig .22s 8 alternate}.sav .av.expr-hop{animation:hop .8s cubic-bezier(.3,1.6,.5,1)}.sav .av .wl{transform-origin:100% 50%}.sav .av .wr{transform-origin:0 50%;animation-direction:reverse}.sav .s0{stop-color:var(--c0,#3d8bff)}.sav .s1{stop-color:var(--c1,#1537b8)}.sav .s2{stop-color:var(--c2,#08123a)}.sav .fc{fill:color-mix(in srgb,var(--c1,#1537b8) 80%,#000)}
+.sav .av{animation:fl 3.4s ease-in-out infinite;transform-origin:50% 50%}.sav .av .ear{transform-box:fill-box;animation:ear 3.6s ease-in-out infinite}.sav .av .eye{transform-box:fill-box;transform-origin:center;animation:bl 4s infinite}.sav .av .mouth{transform-box:fill-box;transform-origin:center;animation:sm 4s ease-in-out infinite}.sav .av .wl,.sav .av .wr{transform-box:fill-box;animation:wh 1.5s ease-in-out infinite}.sav .av.expr-wink .eye.r{animation:wink 1.2s ease-in-out}.sav .av.expr-wink .mouth{animation:sm .55s 2}.sav .av.expr-tilt .hd{animation:tilt 1.5s ease-in-out}.sav .av .notice-helmet{fill:#ffc83d;stroke:#ffe08a;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;animation:bunnyHelmetGlow 2.8s ease-in-out infinite}.sav .av .notice-helmet-stripe{fill:none;stroke:#e0a000;stroke-width:3;stroke-linecap:round;animation:bunnyHelmetGlow 2.8s ease-in-out infinite}.sav .av.expr-look .eye{animation:look 1.3s ease-in-out}.sav .av.expr-wiggle .ear{animation:wig .22s 8 alternate}.sav .av.expr-hop{animation:hop .8s cubic-bezier(.3,1.6,.5,1)}.sav .av .wl{transform-origin:100% 50%}.sav .av .wr{transform-origin:0 50%;animation-direction:reverse}.sav .s0{stop-color:var(--c0,#3d8bff)}.sav .s1{stop-color:var(--c1,#1537b8)}.sav .s2{stop-color:var(--c2,#08123a)}
 
 .sws{display:flex;gap:11px;justify-content:center;margin:2px 0 12px}.sws i{width:26px;height:26px;border-radius:50%;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35);cursor:pointer;transition:transform .3s cubic-bezier(.3,1.8,.5,1),border-color .2s}.sws i.on{border-color:#fff;transform:scale(1.18)}
 .sch{display:flex;gap:8px;justify-content:center}.sch b{font:600 13px Onest,sans-serif;padding:7px 13px;border-radius:14px;background:rgba(255,255,255,.14);cursor:pointer;transition:background .25s,color .25s}.sch b.on{background:#fff;color:#1537b8}
