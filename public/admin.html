@@ -11,9 +11,26 @@
 <section id="app" class="hidden"><header class="top"><div><div class="brand">🐰 Bunny Admin</div><div class="muted">Управление ботом и Mini App</div></div><button id="logout">Выйти</button></header>
 <div class="tabs" id="tabs"><button data-tab="overview" class="active">Обзор</button><button data-tab="users">Пользователи</button><button data-tab="country">Геоблокировка</button><button data-tab="maintenance">Технические работы</button><button data-tab="broadcast">Рассылка</button><button data-tab="models">Модели</button><button data-tab="settings">Настройки</button><button data-tab="logs">Журнал</button><button data-tab="backup">Резервная копия</button></div><div id="view"></div></section></main>
 <script>
-let BASE='',KEY='',current='overview';const $=id=>document.getElementById(id);
+let BASE=location.origin,KEY='',current='overview';const $=id=>document.getElementById(id);$('base').value=location.origin;
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function api(path,o={}){const r=await fetch(BASE+'/api/admin'+path,{...o,headers:{'Content-Type':'application/json','X-Admin-Key':KEY,...(o.headers||{})}});if(!r.ok){let j={};try{j=await r.json()}catch{}throw Error(j.message||('HTTP '+r.status))}return r.status===204?null:r.json()}
+async function api(path,o={}){
+  let r;
+  try {
+    r=await fetch(new URL('/api/admin'+path, BASE || location.origin).href,{
+      ...o,mode:'same-origin',credentials:'same-origin',cache:'no-store',
+      headers:{'Accept':'application/json','Content-Type':'application/json','X-Admin-Key':KEY,...(o.headers||{})}
+    });
+  } catch(e) {
+    throw Error('Не удалось связаться с сервером Bunny. Проверьте подключение и адрес сервера. ('+(e?.name||'NetworkError')+')');
+  }
+  if(r.status===204)return null;
+  const raw=await r.text();
+  let data=null;
+  try { data=raw ? JSON.parse(raw) : null; }
+  catch { throw Error('Сервер вернул некорректный ответ (HTTP '+r.status+'). Начало ответа: '+raw.slice(0,120)); }
+  if(!r.ok)throw Error(data?.message||data?.error||('Ошибка HTTP '+r.status));
+  return data;
+}
 async function enter(){BASE=$('base').value.trim().replace(/\/$/,'');KEY=$('key').value;if(!/^https:\/\//.test(BASE)||!KEY){$('loginMsg').textContent='Укажите HTTPS-адрес сервера и ключ';return}try{await api('/overview');$('login').classList.add('hidden');$('app').classList.remove('hidden');render()}catch(e){$('loginMsg').textContent=e.message}}
 $('loginBtn').onclick=enter;$('key').addEventListener('keydown',e=>{if(e.key==='Enter')enter()});$('logout').onclick=()=>{KEY='';BASE='';$('app').classList.add('hidden');$('login').classList.remove('hidden');$('key').value=''};
 $('tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(!b)return;current=b.dataset.tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));render()};
