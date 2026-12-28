@@ -35,8 +35,8 @@ const PROVIDERS = {
   groq: { url: 'https://api.groq.com/openai/v1/chat/completions', key: GROQ_KEY },
   gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: GEMINI_KEY },
 };
-if (!BOT_TOKEN || !Object.values(PROVIDERS).some((p) => p.key)) {
-  console.error('Нужны BOT_TOKEN и ключ хотя бы одного провайдера ИИ (OPENROUTER_KEY / OPENAI_KEY / DEEPSEEK_KEY / GROQ_KEY / GEMINI_KEY)'); process.exit(1);
+if (!BOT_TOKEN) {
+  console.error('Нужен BOT_TOKEN для запуска Telegram-бота'); process.exit(1);
 }
 // Цепочка = список «провайдер:модель» через запятую. Первая рабочая отвечает, при ошибке мгновенно берётся следующая.
 const parseChain = (s) => String(s || '').split(',').map((x) => x.trim()).filter((x) => x.includes(':'))
@@ -67,7 +67,7 @@ const MODELS = Object.fromEntries([
   ['Bunny Pro', 1], ['Claude Sonnet 5.5', 1], ['GPT-5.6 Sol', 1], ['DeepSeek V4 Pro', 1],
   ['Claude Opus 5.5', 2], ['GPT-6 Astra', 2], ['Claude Fable 5.2', 2],
 ].map(([n, l]) => [n, { lvl: l, chain: uniq([...parseChain(override[n] || PREFERRED[n]), ...TIER.slice(0, l + 1).reverse().flat(), ...LAST_RESORT]) }]));
-if (!MODELS['Bunny Fast'].chain.length) { console.error('Нет ни одной рабочей модели: проверьте ключи провайдеров'); process.exit(1); }
+if (!MODELS['Bunny Fast'].chain.length) console.warn('Ключ ИИ-провайдера не настроен: Mini App будет доступно, ответы ИИ временно отключены.');
 const FALLBACK_NAME = 'друг';
 // ---- ЛИМИТЫ СООБЩЕНИЙ ----
 // Free: FREE_LIMIT сообщений за окно FREE_RESET_HOURS (по умолчанию 100 за 48 ч, окно стартует с первого сообщения и сбрасывается само).
