@@ -894,6 +894,7 @@ if (HAS_PUBLIC) app.use(express.static(PUB, { index: false, maxAge: '1h' }));
 else app.get('/bunny.svg', (q, r) => r.sendFile(path.join(__dir, 'bunny.svg')));
 app.get('/health', (q, r) => r.send('ok'));
 app.get('/api/status', (q, r) => { r.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate'); r.json({ maintenance: Boolean(appConfig.maintenance.on), message: appConfig.maintenance.message, notice: appConfig.publicNotice }); });
+app.get('/api/models', (q, r) => { r.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate'); r.json(Object.keys(MODELS).filter((name) => isModelEnabled(name)).map((name) => ({ name, level: MODELS[name].lvl }))); });
 app.get('/api/access', (q, r) => auth(q, r, () => { const u = db[q.uid] || {}; r.json({ blocked: Boolean(u.blocked), reason: u.blockReason || '' }); }, true));
 app.get('/admin', (q, r) => r.sendFile(path.join(PUB, 'admin.html')));
 app.get('/', (q, r) => {
