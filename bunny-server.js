@@ -143,7 +143,13 @@ appConfig.publicNotice = String(appConfig.publicNotice || '').slice(0, 500);
 const adminLogs = [];
 function adminLog(action, details = {}) { adminLogs.unshift({ at: Date.now(), action, details }); if (adminLogs.length > 200) adminLogs.length = 200; console.log('[ADMIN]', action, JSON.stringify(details)); }
 const isModelEnabled = (name) => Boolean(MODELS[name] && !appConfig.disabledModels.includes(name));
-function persistAppConfig() { writeAppSetting('config', appConfig); }
+function persistAppConfig() {
+  writeAppSetting('config', appConfig);
+  const saved = readAppSetting('config', null);
+  if (!saved || JSON.stringify(saved) !== JSON.stringify(appConfig)) {
+    throw new Error('Не удалось подтвердить сохранение настроек Bunny в SQLite.');
+  }
+}
 try { fs.chmodSync(DB_FILE, 0o600); } catch {}
 let db = Object.create(null);
 const storedUsers = sql.prepare('SELECT telegram_id, data FROM users').all();
@@ -887,7 +893,7 @@ const PUB = HAS_PUBLIC ? path.join(__dir, 'public') : __dir;
 if (HAS_PUBLIC) app.use(express.static(PUB, { index: false, maxAge: '1h' }));
 else app.get('/bunny.svg', (q, r) => r.sendFile(path.join(__dir, 'bunny.svg')));
 app.get('/health', (q, r) => r.send('ok'));
-app.get('/api/status', (q, r) => r.json({ maintenance: Boolean(appConfig.maintenance.on), message: appConfig.maintenance.message, notice: appConfig.publicNotice }));
+app.get('/api/status', (q, r) => { r.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate'); r.json({ maintenance: Boolean(appConfig.maintenance.on), message: appConfig.maintenance.message, notice: appConfig.publicNotice }); });
 app.get('/api/access', (q, r) => auth(q, r, () => { const u = db[q.uid] || {}; r.json({ blocked: Boolean(u.blocked), reason: u.blockReason || '' }); }, true));
 app.get('/admin', (q, r) => r.sendFile(path.join(PUB, 'admin.html')));
 app.get('/', (q, r) => {
@@ -905,7 +911,7 @@ function adminAuth(req, res, next) {
       !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) return res.status(401).json({ error: 'unauthorized', message: 'Неверный пароль администратора' });
   next();
 }
-app.use('/api/admin', adminAuth);
+app.use('/api/admin', (req, res, next) => { res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate'); adminAuth(req, res, next); });
 app.get('/api/admin/overview', (q, r) => {
   const users = Object.values(db), now = Date.now();
   r.json({ users: users.length, activeSubscriptions: users.filter((u) => u.plan?.until > now).length,
