@@ -13,7 +13,7 @@ import Database from 'better-sqlite3';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const {
-  BOT_TOKEN, WEBAPP_URL, ADMIN_KEY, LLM_KEY, OPENROUTER_KEY, OPENAI_KEY, DEEPSEEK_KEY, GROQ_KEY, GEMINI_KEY,
+  BOT_TOKEN, WEBAPP_URL, ADMIN_KEY, LLM_KEY, OPENROUTER_KEY, OPENAI_KEY, DEEPSEEK_KEY, GROQ_KEY, GEMINI_KEY, HF_TOKEN,
   CG_KEY, TAVILY_KEY, ADMIN_ID, SUPPORT_CONTACT, BOT_USERNAME,
   SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY,
   LLM_URL = 'https://api.openai.com/v1/chat/completions',
@@ -34,6 +34,7 @@ const PROVIDERS = {
   deepseek: { url: 'https://api.deepseek.com/chat/completions', key: DEEPSEEK_KEY },
   groq: { url: 'https://api.groq.com/openai/v1/chat/completions', key: GROQ_KEY },
   gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: GEMINI_KEY },
+  huggingface: { url: 'https://router.huggingface.co/v1/chat/completions', key: HF_TOKEN },
 };
 if (!BOT_TOKEN) {
   console.error('Нужен BOT_TOKEN для запуска Telegram-бота'); process.exit(1);
@@ -50,7 +51,7 @@ const TIER = [ // запасные цепочки по уровням (пере�
 const LAST_RESORT = parseChain('openai:gpt-4o-mini,openrouter:openai/gpt-5.4-mini,gemini:gemini-2.5-flash,deepseek:deepseek-chat,groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,groq:llama-3.1-8b-instant,groq:llama-3.3-70b-versatile');
 // Любимая модель для каждой модели из приложения (id уточняйте у провайдера или через MODEL_MAP='{"Claude Sonnet 5.5":"openrouter:anthropic/claude-sonnet-5.5"}')
 const PREFERRED = {
-  'DeepSeek V4.1 Flash': 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat',
+  'Bunny Fast': 'huggingface:LiquidAI/LFM2.5-24B-A2B',  'DeepSeek V4.1 Flash': 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat',
   'Qwen 3.7 Plus': 'openrouter:qwen/qwen3.6-plus',
   'Claude Sonnet 5.5': 'openrouter:anthropic/claude-sonnet-5.5',
   'GPT-5.6 Sol': 'openrouter:openai/gpt-6-sol',
