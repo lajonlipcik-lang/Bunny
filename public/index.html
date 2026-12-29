@@ -138,22 +138,23 @@ svg.i.sx{width:13px;height:13px;fill:currentColor;stroke:none}
 .stat{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stat div{background:var(--card);border-radius:20px;padding:16px}.stat b{display:block;font:700 24px/1 Unbounded,Onest,sans-serif;margin-top:8px}
 .t>svg{width:20px;height:20px;vertical-align:-4px}
 #app.still>*{animation:none}
-/* liquid glass tab bar */
-nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom,0px));width:min(440px,calc(100% - 28px));height:66px;display:flex;padding:5px;border-radius:34px;z-index:9;
-background:linear-gradient(165deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,.06) 40%,rgba(180,210,255,.05) 100%);
-backdrop-filter:blur(40px) saturate(220%) brightness(1.08);-webkit-backdrop-filter:blur(40px) saturate(220%) brightness(1.08);
-border:.5px solid rgba(255,255,255,.28);
-box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -1px 1px rgba(255,255,255,.08),inset 0 0 28px rgba(255,255,255,.04),0 12px 36px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.18)}
-.ind{position:absolute;top:5px;bottom:5px;left:5px;width:calc((100% - 10px)/4);border-radius:30px;transform:translateX(calc(var(--i,0)*100%));
-background:linear-gradient(180deg,rgba(255,255,255,.38),rgba(255,255,255,.12));
-backdrop-filter:blur(12px) saturate(180%) brightness(1.2);-webkit-backdrop-filter:blur(12px) saturate(180%) brightness(1.2);
-border:.5px solid rgba(255,255,255,.35);
-box-shadow:inset 0 1.5px 1px rgba(255,255,255,.7),inset 0 -2px 10px rgba(255,255,255,.1),0 4px 14px rgba(0,0,0,.22);
-transition:none}
-nav button{position:relative;flex:1;border:0;background:none;color:rgba(255,255,255,.55);font-weight:600;font-size:11.5px;line-height:1;font-family:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;transition:color .35s cubic-bezier(.3,1.1,.4,1)}
-nav button:active{transform:none}nav button.on{color:#8fd4ff}
-nav svg{width:26px;height:26px;--sw:11}nav button.on svg.i{animation:pop .5s cubic-bezier(.3,1.8,.5,1)}
-nav button.on svg{filter:drop-shadow(0 0 6px rgba(143,212,255,.45))}
+/* tab bar — liquid glass */
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom,0px));width:min(440px,calc(100% - 28px));height:66px;border-radius:33px;z-index:9;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;scale:calc(1 + var(--p,0)*.025);--ntx:#fff;--non:#3d9bff;
+background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.08));-webkit-backdrop-filter:blur(14px) saturate(190%);backdrop-filter:blur(14px) saturate(190%);
+box-shadow:inset 0 .5px .5px rgba(255,255,255,.55),inset 0 -.5px .5px rgba(255,255,255,.22),inset 0 0 0 .5px rgba(255,255,255,.14),inset 0 0 18px rgba(255,255,255,.05),0 10px 30px rgba(0,0,0,.38)}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]) nav{--ntx:#111;--non:#0a66ff;background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.44));box-shadow:inset 0 .5px .5px #fff,inset 0 0 0 .5px rgba(0,0,0,.08),0 10px 30px rgba(20,40,90,.18)}}
+nav::before{content:"";position:absolute;inset:-14px -10px -10px}
+.nb,.lc{position:absolute;left:0;top:0;width:100%;height:66px;display:flex;padding:5px}
+.nb>button,.lc>span{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--ntx);font:600 11.5px/1 Onest,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.lc>span{color:var(--non)}
+nav button:active{transform:none}
+nav svg{width:26px;height:26px;--sw:11}nav svg.i{stroke-width:2.1}
+.ind{position:absolute;left:0;top:0;overflow:hidden;pointer-events:none;border-radius:99px;will-change:transform;background:rgba(0,0,0,calc(.3*(1 - var(--p,0))))}
+.lc{transform-origin:0 0}
+.ind>canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:none}
+.ind.gl>canvas{display:block}.ind.gl>.lc{visibility:hidden}
+.ind::after{content:"";position:absolute;inset:0;border-radius:inherit;opacity:var(--p,0);
+box-shadow:inset 0 1px 1px rgba(255,255,255,.75),inset 0 -1px 1px rgba(255,255,255,.45),inset 3px 0 5px -1px rgba(110,215,255,.6),inset -3px 0 5px -1px rgba(40,100,255,.75),inset 0 0 10px rgba(255,255,255,.07),inset 0 0 0 .5px rgba(255,255,255,.3)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* customization */
