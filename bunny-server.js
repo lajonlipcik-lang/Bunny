@@ -51,7 +51,7 @@ const TIER = [ // запасные цепочки по уровням (пере�
 const LAST_RESORT = parseChain('openai:gpt-4o-mini,openrouter:openai/gpt-5.4-mini,gemini:gemini-2.5-flash,deepseek:deepseek-chat,groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,groq:llama-3.1-8b-instant,groq:llama-3.3-70b-versatile');
 // Любимая модель для каждой модели из приложения (id уточняйте у провайдера или через MODEL_MAP='{"Claude Sonnet 5.5":"openrouter:anthropic/claude-sonnet-5.5"}')
 const PREFERRED = {
-  'Bunny Fast': 'huggingface:LiquidAI/LFM2.5-24B-A2B',  'DeepSeek V4.1 Flash': 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat',
+  'Bunny Fast': 'gemini:gemini-3.8-flash',  'DeepSeek V4.1 Flash': 'openrouter:deepseek/deepseek-v4-flash,deepseek:deepseek-chat',
   'Qwen 3.7 Plus': 'openrouter:qwen/qwen3.6-plus',
   'Claude Sonnet 5.5': 'openrouter:anthropic/claude-sonnet-5.5',
   'GPT-5.6 Sol': 'openrouter:openai/gpt-6-sol',
